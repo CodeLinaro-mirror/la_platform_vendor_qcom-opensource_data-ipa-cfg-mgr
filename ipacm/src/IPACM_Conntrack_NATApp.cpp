@@ -14,6 +14,7 @@ met:
 			contributors may be used to endorse or promote products derived
 			from this software without specific prior written permission.
 
+
 THIS SOFTWARE IS PROVIDED "AS IS" AND ANY EXPRESS OR IMPLIED
 WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
 MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT
@@ -399,6 +400,9 @@ int NatApp::RemovePdn(uint32_t pub_ip)
 	CHK_TBL_HDL();
 
 	ret = ipa_nat_get_pdn_index(pub_ip, &pdn_index);
+
+	IPACMDBG_H("pdn index..%d\n", pdn_index);
+
 	if(ret)
 	{
 		IPACMERR("pdn doesn't exist on pdn table\n");
@@ -420,6 +424,7 @@ int NatApp::RemovePdn(uint32_t pub_ip)
 		}
 	}
 
+	IPACMDBG_H("removing the pdn handle is %u\n", nat_table_hdl);
 	ret = ipa_nat_dealloc_pdn(pdn_index);
 	if(ret)
 	{

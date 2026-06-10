@@ -46,6 +46,11 @@ IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <unistd.h>
 #include <sys/ioctl.h>
 #include <netinet/in.h>
+#include <stdlib.h>
+#include <errno.h>
+#include <linux/rtnetlink.h>
+#include <sys/socket.h>
+
 #include "IPACM_CmdQueue.h"
 #include "IPACM_Defs.h"
 #include "IPACM_Netlink.h"
@@ -638,7 +643,7 @@ static int ipa_nl_decode_nlmsg
 	uint8_t nullMac[IPA_MAC_ADDR_SIZE];
 	IPACM_Config* config = NULL;
 
-	ipacm_cmd_q_data evt_data;
+	ipacm_cmd_q_data evt_data = {};
 	ipacm_event_data_all *data_all;
 	ipacm_event_data_fid *data_fid;
 	ipacm_event_data_addr *data_addr;
@@ -678,6 +683,7 @@ static int ipa_nl_decode_nlmsg
 				IPACM_LOG(IPACM_LOG_DEBUG, "RTM_NEWLINK, ifi_flags:%d\n", msg_ptr->nl_link_info.metainfo.ifi_flags);
 				IPACM_LOG(IPACM_LOG_DEBUG, "RTM_NEWLINK, ifi_index:%d\n", msg_ptr->nl_link_info.metainfo.ifi_index);
 				IPACM_LOG(IPACM_LOG_DEBUG, "RTM_NEWLINK, family:%d\n", msg_ptr->nl_link_info.metainfo.ifi_family);
+				IPACM_LOG(IPACM_LOG_DEBUG, "RTM_NEWLINK, ifi_type:%d\n", msg_ptr->nl_link_info.metainfo.ifi_type);
 				/* RTM_NEWLINK event with AF_BRIDGE family should be ignored in Android
 				   but this should be processed in case of MDM for Ehernet interface.
 				*/
@@ -688,15 +694,17 @@ static int ipa_nl_decode_nlmsg
 					goto next_msg;
 				}
 #endif
-				if(IFF_UP & msg_ptr->nl_link_info.metainfo.ifi_change)
+				ret_val = ipa_get_if_name(dev_name, msg_ptr->nl_link_info.metainfo.ifi_index);
+				if(ret_val != IPACM_SUCCESS)
+				{
+					IPACM_LOG(IPACM_LOG_ERR,"Error while getting interface name\n");
+					goto next_msg;
+				}
+				if((IFF_UP & msg_ptr->nl_link_info.metainfo.ifi_change) ||
+					(!memcmp(dev_name,"rmnet_data", 10) &&
+					(msg_ptr->nl_link_info.metainfo.ifi_type == ARPHRD_RAWIP)))
 				{
 					IPACM_LOG(IPACM_LOG_DEBUG, "GOT useful newlink event\n");
-					ret_val = ipa_get_if_name(dev_name, msg_ptr->nl_link_info.metainfo.ifi_index);
-					if(ret_val != IPACM_SUCCESS)
-					{
-						IPACM_LOG(IPACM_LOG_ERR, "Error while getting interface name\n");
-						goto next_msg;
-					}
 
 					data_fid = (ipacm_event_data_fid *)malloc(sizeof(ipacm_event_data_fid));
 					if(data_fid == NULL)
@@ -1739,41 +1747,44 @@ int ipa_nl_listener_init
 	 unsigned int nl_type,
 	 unsigned int nl_groups,
 	 ipa_nl_sk_fd_set_info_t *sk_fdset,
-	 ipa_sock_thrd_fd_read_f read_f
+	 ipa_sock_thrd_fd_read_f read_f,
+	 ipa_nl_sk_info_t *sk_info
 	 )
 {
-	ipa_nl_sk_info_t sk_info;
 	int ret_val;
 
-	memset(&sk_info, 0, sizeof(ipa_nl_sk_info_t));
-	IPACM_LOG(IPACM_LOG_DEBUG, "Entering IPA NL listener init\n");
-
-	if(ipa_nl_open_socket(&sk_info, nl_type, nl_groups) == IPACM_SUCCESS)
+	memset(sk_info, 0, sizeof(ipa_nl_sk_info_t));
+	IPACM_LOG(IPACM_LOG_INFO, "Entering IPA NL listener init\n");
+	if(pthread_mutex_lock(&nl_lock) != 0)
+  	{
+  		IPACM_LOG(IPACM_LOG_ERR, "Unable to lock the mutex\n");
+  	}
+	if(ipa_nl_open_socket(sk_info, nl_type, nl_groups) == IPACM_SUCCESS)
 	{
 		IPACM_LOG(IPACM_LOG_INFO, "IPA Open netlink socket succeeds\n");
 	}
 	else
 	{
-		IPACM_LOG(IPACM_LOG_INFO, "Netlink socket open failed\n");
+		IPACM_LOG(IPACM_LOG_ERR, "Netlink socket open failed\n");
 		return IPACM_FAILURE;
 	}
 
 	/* Add NETLINK socket to the list of sockets that the listener
 					 thread should listen on. */
 
-	if(ipa_nl_addfd_map(sk_fdset, sk_info.sk_fd, read_f) != IPACM_SUCCESS)
+	if(ipa_nl_addfd_map(sk_fdset, sk_info->sk_fd, read_f) != IPACM_SUCCESS)
 	{
 		IPACM_LOG(IPACM_LOG_INFO, "cannot add nl routing sock for reading\n");
-		close(sk_info.sk_fd);
+		close(sk_info->sk_fd);
 		return IPACM_FAILURE;
 	}
-
+	pthread_mutex_unlock(&nl_lock);
 	/* Start the socket listener thread */
 	ret_val = ipa_nl_sock_listener_start(sk_fdset);
 
 	if(ret_val != IPACM_SUCCESS)
 	{
-		IPACM_LOG(IPACM_LOG_INFO, "Failed to start NL listener\n");
+		IPACM_LOG(IPACM_LOG_ERR, "Failed to start NL listener\n");
 	}
 
 	return IPACM_SUCCESS;
@@ -1949,7 +1960,7 @@ int ipa_nl_send_getroute(ipa_ip_type ip_type, char *iface_name)
 
 	ipacm_event_data_addr *data_addr = NULL;
 	int ret_val = IPACM_FAILURE, dump_intr = 0, msglen = 0, nl_sock = 0;
-	ipacm_cmd_q_data evt_data;
+	ipacm_cmd_q_data evt_data = {};
 	uint32_t ipv4_addr = 0, ipv4_addr_mask = 0, temp = 0, ipv4_addr_gw = 0;
 	uint32_t if_ipv4_addr =0, if_ipipv4_addr_mask =0, if_ipv4_addr_gw =0;
 	ssize_t msgsent_len = 0;
@@ -2067,7 +2078,8 @@ int ipa_nl_send_getroute(ipa_ip_type ip_type, char *iface_name)
 			  (nl_route_info_get_route.metainfo.rtm_protocol == RTPROT_STATIC))&&
 			 ((nl_route_info_get_route.metainfo.rtm_scope == RT_SCOPE_UNIVERSE)||
 			 (nl_route_info_get_route.metainfo.rtm_scope == RT_SCOPE_LINK))&&
-			 (nl_route_info_get_route.metainfo.rtm_table == RT_TABLE_MAIN))
+			 ((nl_route_info_get_route.metainfo.rtm_table == RT_TABLE_MAIN) ||
+			(nl_route_info_get_route.metainfo.rtm_table == RT_TABLE_COMPAT)))
 		{
 
 			if(nl_route_info_get_route.attr_info.param_mask & IPA_RTA_PARAM_DST)
@@ -2134,18 +2146,30 @@ int ipa_nl_send_getroute(ipa_ip_type ip_type, char *iface_name)
 					IPACM_EVENT_COPY_ADDR_v4( if_ipipv4_addr_mask, nl_route_info_get_route.attr_info.dst_addr);
 					IPACM_EVENT_COPY_ADDR_v4( if_ipv4_addr_gw, nl_route_info_get_route.attr_info.gateway_addr);
 
-					evt_data.event = IPA_ROUTE_ADD_EVENT;
 					data_addr->if_index = nl_route_info_get_route.attr_info.oif_index;
 					data_addr->iptype = IPA_IP_v4;
 					data_addr->ipv4_addr = ntohl(if_ipv4_addr);
 					data_addr->ipv4_addr_gw = ntohl(if_ipv4_addr_gw);
 					data_addr->ipv4_addr_mask = ntohl(if_ipipv4_addr_mask);
 
-					IPACM_LOG(IPACM_LOG_DEBUG, "Posting IPA_ROUTE_ADD_EVENT with if index:%d, ipv4 addr:0x%x, mask: 0x%x and gw: 0x%x\n",
-									 data_addr->if_index,
-									 data_addr->ipv4_addr,
-									 data_addr->ipv4_addr_mask,
-									 data_addr->ipv4_addr_gw);
+					if(nl_route_info_get_route.metainfo.rtm_table == RT_TABLE_MAIN)
+					{
+						evt_data.event = IPA_ROUTE_ADD_EVENT;
+						IPACM_LOG(IPACM_LOG_DEBUG, "Posting IPA_ROUTE_ADD_EVENT with if index:%d, ipv4 addr:0x%x, mask: 0x%x and gw: 0x%x\n",
+							 data_addr->if_index,
+							 data_addr->ipv4_addr,
+							 data_addr->ipv4_addr_mask,
+							 data_addr->ipv4_addr_gw);
+					}
+					else if (nl_route_info_get_route.metainfo.rtm_table == RT_TABLE_COMPAT)
+					{
+						evt_data.event = IPA_WLAN_GW_ADDR_ADD_EVENT;
+						IPACM_LOG(IPACM_LOG_DEBUG, "Posting IPA_WLAN_GW_ADDR_ADD_EVENT with if index:%d, ipv4 addr:0x%x, mask: 0x%x and gw: 0x%x\n",
+							 data_addr->if_index,
+							 data_addr->ipv4_addr,
+							 data_addr->ipv4_addr_mask,
+							 data_addr->ipv4_addr_gw);
+					}
 					evt_data.evt_data = data_addr;
 					IPACM_EvtDispatcher::PostEvt(&evt_data);
 					/* finish command queue */
@@ -2163,7 +2187,8 @@ int ipa_nl_send_getroute(ipa_ip_type ip_type, char *iface_name)
 			  (nl_route_info_get_route.metainfo.rtm_protocol == RTPROT_KERNEL))&&
 			 ((nl_route_info_get_route.metainfo.rtm_scope == RT_SCOPE_UNIVERSE)||
 			 (nl_route_info_get_route.metainfo.rtm_scope == RT_SCOPE_LINK))&&
-			 (nl_route_info_get_route.metainfo.rtm_table == RT_TABLE_MAIN))
+			 ((nl_route_info_get_route.metainfo.rtm_table == RT_TABLE_MAIN) ||
+			 (nl_route_info_get_route.metainfo.rtm_table == RT_TABLE_COMPAT)))
 		{
 			IPACM_LOG(IPACM_LOG_DEBUG,"\n GOT valid v6-RTM_NEWROUTE event\n");
 			ret_val = ipa_get_if_name(dev_name, nl_route_info_get_route.attr_info.oif_index);
@@ -2280,12 +2305,22 @@ int ipa_nl_send_getroute(ipa_ip_type ip_type, char *iface_name)
 				data_addr->ipv6_addr_gw[3] = ntohl(data_addr->ipv6_addr_gw[3]);
 				IPACM_NL_REPORT_ADDR( " ", nl_route_info_get_route.attr_info.gateway_addr);
 
-				evt_data.event = IPA_ROUTE_ADD_EVENT;
 				data_addr->if_index = nl_route_info_get_route.attr_info.oif_index;
 				data_addr->iptype = IPA_IP_v6;
 
-				IPACM_LOG(IPACM_LOG_DEBUG, "posting IPA_ROUTE_ADD_EVENT with if index:%d, ipv6 address\n",
+				if(nl_route_info_get_route.metainfo.rtm_table == RT_TABLE_MAIN)
+				{
+					evt_data.event = IPA_ROUTE_ADD_EVENT;
+					IPACM_LOG(IPACM_LOG_DEBUG, "posting IPA_ROUTE_ADD_EVENT with if index:%d, ipv6 address\n",
 								 data_addr->if_index);
+				}
+				else if(nl_route_info_get_route.metainfo.rtm_table == RT_TABLE_COMPAT)
+				{
+					evt_data.event = IPA_WLAN_GW_ADDR_ADD_EVENT;
+					IPACM_LOG(IPACM_LOG_DEBUG, "posting IPA_WLAN_GW_ADDR_ADD_EVENT with if index:%d, ipv6 address\n",
+								 data_addr->if_index);
+				}
+
 				evt_data.evt_data = data_addr;
 				IPACM_EvtDispatcher::PostEvt(&evt_data);
 				/* finish command queue */
@@ -2377,4 +2412,224 @@ end:
 		free(msg_ptr);
 
 	return ret_val;
+}
+int ipa_open_nl_getlink_socket
+(
+ ipa_sk_info_t   *sk_info,
+ int               protocol,
+ unsigned int      grps
+ )
+{
+	int                  *p_sk_fd;
+	struct sockaddr_nl   *p_sk_addr_loc ;
+
+	//ds_assert(sk_info != NULL);
+
+	p_sk_fd = &(sk_info->sk_fd);
+	p_sk_addr_loc = &(sk_info->sk_addr_loc);
+
+	/*--------------------------------------------------------------------------
+	  Open netlink socket for specified protocol
+	  ---------------------------------------------------------------------------*/
+	if ((*p_sk_fd = socket(AF_NETLINK, SOCK_RAW, protocol)) < 0)
+	{
+		IPACM_LOG(IPACM_LOG_ERR, "Cannot open netlink socket errno: %d", errno,0,0);
+		return -1;
+	}
+
+	/*--------------------------------------------------------------------------
+	  Initialize socket parameters to 0
+	  --------------------------------------------------------------------------*/
+	memset(p_sk_addr_loc, 0, sizeof(struct sockaddr_nl));
+
+	/*-------------------------------------------------------------------------
+	  Populate socket parameters
+	  --------------------------------------------------------------------------*/
+	p_sk_addr_loc->nl_family = AF_NETLINK;
+	p_sk_addr_loc->nl_pid = 0;
+	p_sk_addr_loc->nl_groups = grps;
+
+	/*-------------------------------------------------------------------------
+	  128    Bind socket to receive the netlink events for the required groups
+	  129  --------------------------------------------------------------------------*/
+
+	if( bind( *p_sk_fd,
+				(struct sockaddr *)p_sk_addr_loc,
+				sizeof(struct sockaddr_nl) ) < 0)
+	{
+
+		IPACM_LOG(IPACM_LOG_ERR, "Socket bind failed %s- Make sure no-one has opened a NL socket"
+				" with\n", strerror(errno));
+		close(*p_sk_fd);
+		return 0;
+	}
+	return 0;
+}
+
+int  ipa_nl_query_getlink(int af_family)
+{
+	ipa_sk_info_t   sk_info;
+	struct sockaddr_nl req_nl_addr, recv_nl_addr;
+	struct msghdr req_nl_msg, recv_nl_msg;
+	ipa_nl_req_type    nl_req;
+	char dev_name[IF_NAME_LEN];
+
+	struct iovec recv_iovec, req_iovec;
+	char buff[8124] = {0};
+	unsigned int ret_val = 0;
+	struct nlmsghdr *nl_hdr = NULL;
+	struct ifinfomsg *iface_info = NULL;
+	int ret;
+
+	memset(&req_nl_msg, 0, sizeof(req_nl_msg));
+	memset(&req_nl_addr, 0, sizeof(req_nl_addr));
+	memset(&nl_req, 0, sizeof(nl_req));
+	memset(&sk_info, 0, sizeof(sk_info));
+
+	if (ipa_open_nl_getlink_socket(&sk_info, NETLINK_ROUTE, RTMGRP_LINK) != 0)
+	{
+		IPACM_LOG(IPACM_LOG_ERR, "Failed to open the netlink socket", 0, 0, 0);
+		return -1;
+	}
+
+	req_nl_addr.nl_family = AF_NETLINK;
+	nl_req.hdr.nlmsg_len = NLMSG_LENGTH(sizeof(struct rtgenmsg));
+	nl_req.hdr.nlmsg_type = RTM_GETLINK;
+	nl_req.hdr.nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP;
+	nl_req.hdr.nlmsg_seq = 1;
+	nl_req.hdr.nlmsg_pid = 0;
+	nl_req.gen.rtgen_family =  AF_PACKET;
+
+	req_iovec.iov_base = &nl_req;
+	req_iovec.iov_len = nl_req.hdr.nlmsg_len;
+	req_nl_msg.msg_iov = &req_iovec;
+	req_nl_msg.msg_iovlen = 1;
+	req_nl_msg.msg_name = &req_nl_addr;
+	req_nl_msg.msg_namelen = sizeof(req_nl_addr);
+	memset(&recv_nl_msg, 0, sizeof(recv_nl_msg));
+	memset(&recv_iovec, 0, sizeof(recv_iovec));
+
+	recv_iovec.iov_base = (void*)buff;
+	recv_iovec.iov_len = sizeof(buff);
+
+	recv_nl_msg.msg_name = (void*)&recv_nl_addr;
+	recv_nl_msg.msg_namelen = sizeof(recv_nl_addr);
+	recv_nl_msg.msg_iov = &recv_iovec;
+	recv_nl_msg.msg_iovlen = 1;
+	recv_nl_msg.msg_control = NULL;
+	recv_nl_msg.msg_controllen = 0;
+	recv_nl_msg.msg_flags = 0;
+	ipa_nl_link_info_t nl_link_info;
+	ipa_nl_msg_t *msg_ptr = NULL;
+
+	if (sendmsg(sk_info.sk_fd, (struct msghdr *) &req_nl_msg, 0) <= 0)
+	{
+		IPACM_LOG(IPACM_LOG_ERR, "QCMAP:Netlink Query to Kernel failed errno:%d",errno,0,0);
+		return IPACM_FAILURE;
+	}
+
+	msg_ptr = (ipa_nl_msg_t *)calloc(1, sizeof(ipa_nl_msg_t));
+
+	if(msg_ptr == NULL)
+	{
+		IPACM_LOG(IPACM_LOG_ERR, "Failed malloc for msg_ptr\n");
+		return IPACM_FAILURE;
+	}
+
+	while(1)
+	{
+		if ((ret_val = recvmsg(sk_info.sk_fd, &recv_nl_msg, 0)) < 0)
+		{
+			IPACM_LOG(IPACM_LOG_ERR, "Error in reading from netlink socket errno:%d", errno, 0, 0);
+			break;
+		}
+		IPACM_LOG(IPACM_LOG_DEBUG, "No of bytes recevied:%d", ret_val);
+		if ((nl_hdr = (struct nlmsghdr*)buff) == NULL)
+		{
+			IPACM_LOG(IPACM_LOG_DEBUG, "nl_hdr is NULL", 0, 0, 0);
+			break;
+		}
+		if (nl_hdr->nlmsg_type == NLMSG_DONE)
+		{
+			IPACM_LOG(IPACM_LOG_DEBUG, "Received NLMSG_DONE\n");
+			break;
+		}
+
+		while(NLMSG_OK(nl_hdr, ret_val))
+		{
+			if (nl_hdr->nlmsg_type == NLMSG_DONE)
+			{
+				IPACM_LOG(IPACM_LOG_DEBUG, "Received NLMSG_DONE\n");
+				break;
+			}
+			if (nl_hdr->nlmsg_type == NLMSG_ERROR)
+			{
+				IPACM_LOG(IPACM_LOG_ERR, "Error in received netlink msg :%u", nl_hdr->nlmsg_type, 0, 0);
+				break;
+			}
+			if ((iface_info = (struct ifinfomsg*)NLMSG_DATA (nl_hdr))==NULL)
+			{
+				IPACM_LOG(IPACM_LOG_DEBUG, "Interface info from netlink message is NULL\n");
+				nl_hdr = NLMSG_NEXT(nl_hdr, ret_val);
+				continue;
+			}
+			ret =  ipa_get_if_name(dev_name,
+					iface_info->ifi_index);
+			if(ret != 0)
+			{
+				IPACM_LOG(IPACM_LOG_ERR, "Error while getting interface index\n");
+				ret = 0;
+				nl_hdr = NLMSG_NEXT(nl_hdr, ret_val);
+				continue;
+			}
+			if(!strcmp(dev_name,"lo") || !strcmp(dev_name,"ip_vti0") || !strcmp(dev_name,"ip6_vti0")
+					|| !strcmp(dev_name,"sit0") || !strcmp(dev_name,"can0"))
+			{
+				nl_hdr = NLMSG_NEXT(nl_hdr, ret_val);
+				continue;
+			}
+
+			if (nl_hdr->nlmsg_type == RTM_NEWLINK)
+			{
+				if(iface_info->ifi_flags & IFF_UP)
+				{
+					if (ipa_nl_decode_nlmsg((const char*)nl_hdr, ret_val, msg_ptr, NULL)) {
+						IPACM_LOG(IPACM_LOG_ERR, "Failed to decode rtm link message\n");
+						nl_hdr = NLMSG_NEXT(nl_hdr, ret_val);
+						continue;
+					}
+				}
+			}
+			nl_hdr = NLMSG_NEXT(nl_hdr, ret_val);
+		}
+	}
+	if (sk_info.sk_fd > 0)
+		close(sk_info.sk_fd);
+	if(msg_ptr != NULL)
+	{
+		free(msg_ptr);
+		msg_ptr = NULL;
+	}
+	return IPACM_SUCCESS;
+}
+void ipa_query_nl_getevents()
+{
+	IPACM_LOG(IPACM_LOG_INFO," Querying the netlink events\n");
+	if(pthread_mutex_lock(&nl_lock) != 0)
+  	{
+  		IPACM_LOG(IPACM_LOG_ERR,"Unable to lock the mutex\n");
+  		return;
+  	}
+	IPACM_LOG(IPACM_LOG_INFO, "Handling ipacm_restart\n");
+	ipa_nl_query_getlink(AF_PACKET);
+	IPACM_LOG(IPACM_LOG_INFO, "Send GETLINK is completed\n");
+	ipa_nl_query_newneigh(AF_BRIDGE, NULL);
+	ipa_nl_query_newneigh(AF_INET6, NULL);
+	ipa_nl_query_newneigh(AF_INET, NULL);
+	IPACM_LOG(IPACM_LOG_INFO, "Send GETNEIGH is completed\n");
+	ipa_nl_send_getroute(IPA_IP_v6, NULL);
+	ipa_nl_send_getroute(IPA_IP_v4, NULL);
+	IPACM_LOG(IPACM_LOG_INFO, "Send GETROUTE is completed\n");
+	pthread_mutex_unlock(&nl_lock);
+	IPACM_LOG(IPACM_LOG_INFO, "IPACM process started, ipa path is re-established\n");
 }

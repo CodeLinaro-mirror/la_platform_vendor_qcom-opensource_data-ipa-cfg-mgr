@@ -212,6 +212,7 @@ public:
 
 	/* Indicates whether socksv5 is enabled or not. */
 	bool ipacm_socksv5_enable;
+	bool is_ipacm_restart;
 
 #ifdef FEATURE_VLAN_MPDN
 	bool vlan_firewall_change_handle;

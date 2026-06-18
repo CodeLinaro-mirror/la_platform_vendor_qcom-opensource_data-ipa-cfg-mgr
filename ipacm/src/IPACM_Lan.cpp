@@ -18458,16 +18458,13 @@ int IPACM_Lan::eth_bridge_add_hdr_proc_ctx(ipa_hdr_l2_type peer_l2_hdr_type, uin
 	}
 
 	hdl[0] = pHeaderProcTable->proc_ctx[0].proc_ctx_hdl;
+
 	if (vlan_id) {
 		*hdr_hdl = hdr_template;
-	}
-	vlan_hdr_hdl = pHeaderProcTable->proc_ctx[0].hdr_hdl;
-
-	if (vlan_id)
-	{
 		IPACM_LOG(IPACM_LOG_DEBUG, "vlan_hdr_hdl: %d\n", pHeaderProcTable->proc_ctx[0].hdr_hdl);
 		vlan_hdr_hdl = pHeaderProcTable->proc_ctx[0].hdr_hdl;
 	}
+
 end:
 	free(pHeaderProcTable);
 	return res;

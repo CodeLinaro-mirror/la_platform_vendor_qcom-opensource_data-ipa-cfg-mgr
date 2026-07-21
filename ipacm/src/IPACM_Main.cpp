@@ -1371,11 +1371,13 @@ handle_ret:
 
 void ipa_is_ipacm_running(void) {
 
-	int fd;
+	int fd, len;
 	struct flock lock;
 	int retval;
+	char buf[32];
+	ssize_t w;
 
-	fd = open(IPACM_PID_FILE, O_RDWR | O_CREAT, 0600);
+	fd = open(IPACM_PID_FILE, O_RDWR | O_CREAT, 0644);
 	if ( fd <= 0 )
 	{
 		IPACM_LOG(IPACM_LOG_ERR, "Failed to open %s, error is %d - %s\n",
@@ -1390,6 +1392,10 @@ void ipa_is_ipacm_running(void) {
 	 */
 	memset(&lock, 0, sizeof(lock));
 	lock.l_type = F_WRLCK;
+	lock.l_whence = SEEK_SET;  /* lock the entire file */
+	lock.l_start  = 0;
+	lock.l_len    = 0;
+
 	retval = fcntl(fd, F_SETLK, &lock);
 
 	if (retval != 0)
@@ -1438,6 +1444,37 @@ void ipa_is_ipacm_running(void) {
 		}
 
 		IPACM_LOG(IPACM_LOG_ERR, "PID %d is IPACM main process\n", getpid());
+		if (ftruncate(fd, 0) == -1) {
+			IPACM_LOG(IPACM_LOG_ERR, "ftruncate(%s) failed: %d - %s\n", IPACM_PID_FILE, errno, strerror(errno));
+		}
+		else
+		{
+			if (lseek(fd, 0, SEEK_SET) == (off_t)-1)
+			{
+				IPACM_LOG(IPACM_LOG_ERR, "lseek(%s) failed: %d - %s\n", IPACM_PID_FILE, errno, strerror(errno));
+			}
+			else
+			{
+				len = snprintf(buf, sizeof(buf), "%ld\n", (long)getpid());
+				if (len < 0 || len >= (int)sizeof(buf))
+				{
+					IPACM_LOG(IPACM_LOG_ERR, "snprintf for PID failed while writing %s\n", IPACM_PID_FILE);
+				}
+				else
+				{
+					w = write(fd, buf, (size_t)len);
+					if (w != len)
+					{
+						IPACM_LOG(IPACM_LOG_ERR, "write(%s) failed: %d - %s\n", IPACM_PID_FILE, errno,
+								strerror(errno));
+					}
+					else
+					{
+						(void)fsync(fd);
+					}
+				}
+			}
+		}
 	}
 
 	return;

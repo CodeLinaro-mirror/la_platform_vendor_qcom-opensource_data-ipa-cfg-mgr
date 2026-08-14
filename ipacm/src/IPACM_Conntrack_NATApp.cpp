@@ -1070,7 +1070,7 @@ int NatApp::AddEntry(const nat_table_entry *rule, bool isVlan)
 	}
 	else
 	{
-		IPACM_LOG(IPACM_LOG_WARN, "Duplicate rule. Ignore it\n");
+		IPACM_LOG(IPACM_LOG_DEBUG, "Duplicate rule. Ignore it\n");
 		return -1;
 	}
 
@@ -1756,7 +1756,7 @@ void NatApp::CacheEntry(const nat_table_entry *rule)
 	}
 	else
 	{
-		IPACM_LOG(IPACM_LOG_ERR, "Duplicate rule. Ignore it\n");
+		IPACM_LOG(IPACM_LOG_DEBUG, "Duplicate rule. Ignore it\n");
 		return;
 	}
 
@@ -3146,7 +3146,7 @@ int NatBase::AddEntry(const NatEntryBase& entry)
 
 		if (m_cache.Find(entry) != NULL)
 		{
-			IPACM_LOG(IPACM_LOG_ERR, "Duplicate rule. Ignore it\n");
+			IPACM_LOG(IPACM_LOG_DEBUG, "Duplicate rule. Ignore it\n");
 			return -EPERM;
 		}
 
@@ -3270,7 +3270,7 @@ void NatBase::CacheEntry(const NatEntryBase& entry)
 
 	if (m_cache.Find(entry) != NULL)
 	{
-		IPACM_LOG(IPACM_LOG_ERR, "Duplicate rule. Ignore it\n");
+		IPACM_LOG(IPACM_LOG_DEBUG, "Duplicate rule. Ignore it\n");
 		return;
 	}
 
@@ -3299,7 +3299,7 @@ void NatBase::AddTempEntry(const NatEntryBase& entry)
 
 	if (m_cache.Find(entry) != NULL || m_temp.Find(entry) != NULL)
 	{
-		IPACM_LOG(IPACM_LOG_ERR, "Duplicate rule. Ignore it\n");
+		IPACM_LOG(IPACM_LOG_DEBUG, "Duplicate rule. Ignore it\n");
 		return;
 	}
 

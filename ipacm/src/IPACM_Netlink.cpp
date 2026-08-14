@@ -1961,18 +1961,22 @@ static int ipa_nl_decode_nlmsg
 				}
 				IPACM_LOG(IPACM_LOG_DEBUG, "RTM_NEWNEIGH received with state[%02X]\n", msg_ptr->nl_neigh_info.metainfo.ndm_state);
 
-				if((msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data[0] == 0x33) &&
-						(msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data[1] == 0x33))
+				if (IS_IPV6_MCAST_MAC(msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data))
 				{
-					IPACM_LOG(IPACM_LOG_DEBUG, "RTM_NEWNEIGH received with ipv6 brodcast mac address. So Ignoring\n");
-					goto next_msg;
+					IPACM_LOG(IPACM_LOG_DEBUG, "RTM_NEWNEIGH received with IPv6 multicast mac address. Ignoring\n");
+					return IPACM_SUCCESS;
 				}
-				if((msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data[0] == 0x01) &&
-						(msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data[1] == 0x00) &&
-						(msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data[2] == 0x5e))
+
+				if (IS_IPV4_MCAST_MAC(msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data))
 				{
-					IPACM_LOG(IPACM_LOG_DEBUG, "RTM_NEWNEIGH received with ipv4 brodcast mac address. So Ignoring\n");
-					goto next_msg;
+					IPACM_LOG(IPACM_LOG_DEBUG, "RTM_NEWNEIGH received with IPv4 multicast mac address. Ignoring\n");
+					return IPACM_SUCCESS;
+				}
+
+				if (IS_IPV6_MCAST_ADDR(msg_ptr->nl_neigh_info.attr_info.local_addr))
+				{
+					IPACM_LOG(IPACM_LOG_DEBUG, "RTM_NEWNEIGH received with multicast IPv6 addr (ff00::/8). Ignoring\n");
+					return IPACM_SUCCESS;
 				}
 
 				memset(&vlan_event, 0, sizeof(vlan_event));
@@ -2180,18 +2184,21 @@ static int ipa_nl_decode_nlmsg
 					IPACM_LOG(IPACM_LOG_DEBUG, "RTM_DELNEIGH received with NULL MAC\n");
 					goto next_msg;
 				}
-				if((msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data[0] == 0x33) &&
-						(msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data[1] == 0x33))
+
+				if (IS_IPV6_MCAST_MAC(msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data))
 				{
-					IPACM_LOG(IPACM_LOG_DEBUG, "RTM_DELNEIGH received with ipv6 brodcast mac address. So Ignoring\n");
-					goto next_msg;
+					IPACM_LOG(IPACM_LOG_DEBUG, "RTM_DELNEIGH received with IPv6 multicast mac address. Ignoring\n");
+					return IPACM_SUCCESS;
 				}
-				if((msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data[0] == 0x01) &&
-						(msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data[1] == 0x00) &&
-						(msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data[2] == 0x5e))
+				if (IS_IPV4_MCAST_MAC(msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data))
 				{
-					IPACM_LOG(IPACM_LOG_DEBUG, "RTM_DELNEIGH received with ipv4 brodcast mac address. So Ignoring\n");
-					goto next_msg;
+					IPACM_LOG(IPACM_LOG_DEBUG, "RTM_DELNEIGH received with IPv4 multicast mac address. Ignoring\n");
+					return IPACM_SUCCESS;
+				}
+				if (IS_IPV6_MCAST_ADDR(msg_ptr->nl_neigh_info.attr_info.local_addr))
+				{
+					IPACM_LOG(IPACM_LOG_DEBUG, "RTM_DELNEIGH received with multicast IPv6 addr (ff00::/8). Ignoring\n");
+					return IPACM_SUCCESS;
 				}
 
 				/* insert to command queue */

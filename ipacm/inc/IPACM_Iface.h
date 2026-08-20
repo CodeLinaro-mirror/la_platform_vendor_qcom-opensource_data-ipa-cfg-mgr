@@ -116,6 +116,8 @@ using std::vector;
 struct client_rt_hdl_v6 {
 	uint32_t rt_rule_hdl_v6;
 	uint32_t rt_rule_hdl_v6_wan;
+	/* BE dscp-remark: MARK_DSCP(0) proc-ctx attached to the v6 uplink rule */
+	uint32_t dscpremark_hpc_hdl_v6;
 };
 
 #ifdef FEATURE_STATIC_POLICY

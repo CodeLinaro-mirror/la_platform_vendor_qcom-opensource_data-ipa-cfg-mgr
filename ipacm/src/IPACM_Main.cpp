@@ -1606,6 +1606,27 @@ void* ipa_driver_msg_notifier(void *param)
 			continue;
 #endif
 
+		case IPA_DSCPREMARK_CONFIG_EVENT:
+		{
+			struct ipa_ioc_dscpremark_config *dscpremark_cfg;
+			ipacm_event_dscpremark *dscpremark_data;
+
+			dscpremark_cfg = (ipa_ioc_dscpremark_config *)(buffer + sizeof(struct ipa_msg_meta));
+			IPACM_LOG(IPACM_LOG_DEBUG, "Received IPA_DSCPREMARK_CONFIG_EVENT enable(%d)\n",
+				dscpremark_cfg->enable);
+
+			dscpremark_data = (ipacm_event_dscpremark *)malloc(sizeof(ipacm_event_dscpremark));
+			if (dscpremark_data == NULL)
+			{
+				IPACM_LOG(IPACM_LOG_ERR, "unable to allocate memory for dscpremark event data\n");
+				goto done;
+			}
+			dscpremark_data->enable = (dscpremark_cfg->enable != 0);
+			evt_data.event = IPA_DSCPREMARK_CONFIG_UPDATE_EVENT;
+			evt_data.evt_data = dscpremark_data;
+			break;
+		}
+
 		default:
 			IPACM_LOG(IPACM_LOG_DEBUG, "Unhandled message type: %d\n", event_hdr.msg_type);
 			continue;

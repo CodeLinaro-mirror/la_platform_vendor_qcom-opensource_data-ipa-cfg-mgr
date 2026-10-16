@@ -7943,6 +7943,44 @@ static inline bool is_idx_valid(int idx)
 }
 
 /*for STA mode: handle wan-iface down event */
+int IPACM_Wan::post_sta_vlan_pdn_down_per_vid(ipa_ip_type iptype, int pdn_idx)
+{
+	const std::vector<uint16_t> &vids = (iptype == IPA_IP_v4)
+		? ipv4_to_iface[pdn_idx].associated_VIDs
+		: ipv6_to_iface[pdn_idx].associated_VIDs;
+
+	for (uint16_t vid : vids)
+	{
+		ipacm_event_vlan_pdn *vlandown_data =
+			(ipacm_event_vlan_pdn *)malloc(sizeof(ipacm_event_vlan_pdn));
+		if (vlandown_data == NULL)
+		{
+			IPACM_LOG(IPACM_LOG_ERR, "Unable to allocate memory\n");
+			return IPACM_FAILURE;
+		}
+		memset(vlandown_data, 0, sizeof(ipacm_event_vlan_pdn));
+		vlandown_data->iptype = iptype;
+		vlandown_data->VlanID = vid;
+		vlandown_data->mux_id = 0;
+		if (iptype == IPA_IP_v4)
+			vlandown_data->ipv4_addr = wan_v4_addr;
+		else
+			memcpy(vlandown_data->ipv6_prefix,
+				ipv6_to_iface[pdn_idx].ipv6_prefix,
+				sizeof(ipv6_to_iface[pdn_idx].ipv6_prefix));
+
+		IPACM_LOG(IPACM_LOG_INFO,
+			"Posting IPA_HANDLE_WAN_VLAN_PDN_DOWN iptype %d, VlanID %d, mux_id %d, if num %d\n",
+			iptype, vid, vlandown_data->mux_id, ipa_if_num);
+
+		ipacm_cmd_q_data evt_data;
+		evt_data.event = IPA_HANDLE_WAN_VLAN_PDN_DOWN;
+		evt_data.evt_data = (void *)vlandown_data;
+		IPACM_EvtDispatcher::PostEvt(&evt_data);
+	}
+	return IPACM_SUCCESS;
+}
+
 int IPACM_Wan::handle_down_evt()
 {
 	int res = IPACM_SUCCESS;
@@ -7981,12 +8019,14 @@ int IPACM_Wan::handle_down_evt()
 
 	IPACM_LOG(IPACM_LOG_INFO, " STA wan ipv4-addr:0x%x\n", wan_v4_addr);
 
+	/* Post one IPA_HANDLE_WAN_VLAN_PDN_DOWN per VLAN associated with this STA's
+	 * PDN. The previous VlanID=0 "delete all" broadcast tore down filter rules
+	 * for VLANs anchored on the peer WLAN WAN instance when
+	 * IPA_MAX_WLAN_STA_IFACES > 1, because vlan_sta_info[] is keyed by VLAN ID
+	 * and mux_id==0 is shared across STA PDNs. */
 	if(is_idx_valid(sta_ipv4_pdn_index) && is_idx_valid(sta_ipv6_pdn_index) &&
 		ipv4_to_iface[sta_ipv4_pdn_index].wan_up_vlan && ipv6_to_iface[sta_ipv6_pdn_index].wan_up_vlan_v6)
 	{
-		ipacm_cmd_q_data evt_data;
-		ipacm_event_vlan_pdn *vlandown_data;
-
 		ipv4_to_iface[sta_ipv4_pdn_index].wan_up_vlan = false;
 		ipv6_to_iface[sta_ipv6_pdn_index].wan_up_vlan_v6 = false;
 
@@ -7996,35 +8036,22 @@ int IPACM_Wan::handle_down_evt()
 		{
 			num_offloaded_pdns--;
 		}
-		vlandown_data = (ipacm_event_vlan_pdn *)malloc(sizeof(ipacm_event_vlan_pdn));
-		if(vlandown_data == NULL)
+
+		if(post_sta_vlan_pdn_down_per_vid(IPA_IP_v4, sta_ipv4_pdn_index) != IPACM_SUCCESS)
 		{
-			IPACM_LOG(IPACM_LOG_ERR, "Unable to allocate memory\n");
 			res = IPACM_FAILURE;
 			goto fail;
 		}
-		memset(vlandown_data, 0, sizeof(ipacm_event_vlan_pdn));
-		vlandown_data->iptype = IPA_IP_MAX;
-		vlandown_data->ipv4_addr = wan_v4_addr;
-		vlandown_data->VlanID = 0; /* Wan is down. setting this value to 0, to delete all rules. */
-		memcpy(vlandown_data->ipv6_prefix, ipv6_to_iface[sta_ipv6_pdn_index].ipv6_prefix, sizeof(ipv6_to_iface[sta_ipv6_pdn_index].ipv6_prefix));
+		if(post_sta_vlan_pdn_down_per_vid(IPA_IP_v6, sta_ipv6_pdn_index) != IPACM_SUCCESS)
+		{
+			res = IPACM_FAILURE;
+			goto fail;
+		}
 		ipv4_to_iface[sta_ipv4_pdn_index].associated_VIDs.clear();
 		ipv6_to_iface[sta_ipv6_pdn_index].associated_VIDs.clear();
-		vlandown_data->mux_id = 0;
-
-		IPACM_LOG(IPACM_LOG_INFO, "Posting IPA_HANDLE_WAN_VLAN_PDN_DOWN  iptype V4 V6, VlanID %d, mux_id %d, if num %d\n",
-				vlandown_data->VlanID, vlandown_data->mux_id, ipa_if_num);
-
-		evt_data.event = IPA_HANDLE_WAN_VLAN_PDN_DOWN;
-		evt_data.evt_data = (void *)vlandown_data;
-
-		IPACM_EvtDispatcher::PostEvt(&evt_data);
 	}
 	else if(is_idx_valid(sta_ipv6_pdn_index) && ipv6_to_iface[sta_ipv6_pdn_index].wan_up_vlan_v6)
 	{
-		ipacm_cmd_q_data evt_data;
-		ipacm_event_vlan_pdn *vlandown_data;
-
 		ipv6_to_iface[sta_ipv6_pdn_index].wan_up_vlan_v6 = false;
 
 		wan_v6_is_default_gw = true;
@@ -8034,34 +8061,15 @@ int IPACM_Wan::handle_down_evt()
 			IPACM_LOG(IPACM_LOG_INFO, "Now no of offloaded PDN is %d\n", num_offloaded_pdns);
 		}
 
-		vlandown_data = (ipacm_event_vlan_pdn *)malloc(sizeof(ipacm_event_vlan_pdn));
-		if(vlandown_data == NULL)
+		if(post_sta_vlan_pdn_down_per_vid(IPA_IP_v6, sta_ipv6_pdn_index) != IPACM_SUCCESS)
 		{
-			IPACM_LOG(IPACM_LOG_ERR, "Unable to allocate memory\n");
 			res = IPACM_FAILURE;
 			goto fail;
 		}
-		memset(vlandown_data, 0, sizeof(ipacm_event_vlan_pdn));
-
-		vlandown_data->iptype = IPA_IP_v6;
-		vlandown_data->VlanID = 0; /* Wan is down. setting this value to 0, to delete all rules. */
-		memcpy(vlandown_data->ipv6_prefix, ipv6_to_iface[sta_ipv6_pdn_index].ipv6_prefix, sizeof(ipv6_to_iface[sta_ipv6_pdn_index].ipv6_prefix));
 		ipv6_to_iface[sta_ipv6_pdn_index].associated_VIDs.clear();
-		vlandown_data->mux_id = 0;
-
-		IPACM_LOG(IPACM_LOG_INFO, "Posting IPA_HANDLE_WAN_VLAN_PDN_DOWN (v6) iptype IPA_IP_v6, VlanID %d, mux_id %d, if num %d\n",
-				vlandown_data->VlanID, vlandown_data->mux_id, ipa_if_num);
-
-		evt_data.event = IPA_HANDLE_WAN_VLAN_PDN_DOWN;
-		evt_data.evt_data = (void *)vlandown_data;
-
-		IPACM_EvtDispatcher::PostEvt(&evt_data);
 	}
 	else if (is_idx_valid(sta_ipv4_pdn_index) && ipv4_to_iface[sta_ipv4_pdn_index].wan_up_vlan)
 	{
-		ipacm_cmd_q_data evt_data;
-		ipacm_event_vlan_pdn *vlandown_data;
-
 		ipv4_to_iface[sta_ipv4_pdn_index].wan_up_vlan = false;
 		wan_v4_is_default_gw = true;
 		if ((!is_idx_valid(sta_ipv6_pdn_index) || !ipv6_to_iface[sta_ipv6_pdn_index].wan_up_vlan_v6) && (num_offloaded_pdns > 0))
@@ -8069,28 +8077,13 @@ int IPACM_Wan::handle_down_evt()
 			num_offloaded_pdns--;
 			IPACM_LOG(IPACM_LOG_INFO, "Now no of offloaded PDN is %d\n", num_offloaded_pdns);
 		}
-		vlandown_data = (ipacm_event_vlan_pdn *)malloc(sizeof(ipacm_event_vlan_pdn));
-		if(vlandown_data == NULL)
+
+		if(post_sta_vlan_pdn_down_per_vid(IPA_IP_v4, sta_ipv4_pdn_index) != IPACM_SUCCESS)
 		{
-			IPACM_LOG(IPACM_LOG_ERR, "Unable to allocate memory\n");
 			res = IPACM_FAILURE;
 			goto fail;
 		}
-		memset(vlandown_data, 0, sizeof(ipacm_event_vlan_pdn));
-
-		vlandown_data->iptype = IPA_IP_v4;
-		vlandown_data->VlanID = 0; /* Wan is down. setting this value to 0, to delete all rules. */
-		vlandown_data->ipv4_addr = wan_v4_addr;
 		ipv4_to_iface[sta_ipv4_pdn_index].associated_VIDs.clear();
-		vlandown_data->mux_id = 0;
-
-		IPACM_LOG(IPACM_LOG_INFO, "Posting IPA_HANDLE_WAN_VLAN_PDN_DOWN iptype IPA_IP_v4, VlanID %d, mux_id %d, if num %d\n",
-				vlandown_data->VlanID, vlandown_data->mux_id, ipa_if_num);
-
-		evt_data.event = IPA_HANDLE_WAN_VLAN_PDN_DOWN;
-		evt_data.evt_data = (void *)vlandown_data;
-
-		IPACM_EvtDispatcher::PostEvt(&evt_data);
 	}
 	else
 	{

@@ -741,6 +741,8 @@ private:
 
 	int del_dft_firewall_rules(ipa_ip_type iptype, bool wan_up_vlan = false);
 
+	int post_sta_vlan_pdn_down_per_vid(ipa_ip_type iptype, int pdn_idx);
+
 	int handle_down_evt();
 
 	/*handle wan-iface down event */

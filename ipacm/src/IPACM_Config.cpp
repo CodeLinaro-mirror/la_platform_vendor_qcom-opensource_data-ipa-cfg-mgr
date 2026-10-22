@@ -768,8 +768,12 @@ skip_fnr_alloc:
 
 	subnet_addr = htonl(ipacm_gre_server_ipv4);
 	memcpy(&in_addr_print,&subnet_addr,sizeof(in_addr_print));
+#ifdef FEATURE_ANONYMIZE_IP_ADDR
+	IPACMDBG_H("GRE_SERVER_IPv4= x \n ");
+#else
 	IPACMDBG_H("GRE_SERVER_IPv4= %s \n ",
 						 inet_ntoa(in_addr_print));
+#endif /* FEATURE_ANONYMIZE_IP_ADDR */
 
 	ipa_num_wlan_guest_ap = cfg->num_wlan_guest_ap;
 	IPACMDBG_H("ipa_num_wlan_guest_ap %d\n",ipa_num_wlan_guest_ap);

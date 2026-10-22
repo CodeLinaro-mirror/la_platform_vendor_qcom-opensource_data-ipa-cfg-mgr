@@ -241,11 +241,16 @@ extern "C"
  * The following macros allow callers to print the raw bytes making up
  * an address.  No assumptions are made about endianess.
  */
+#ifdef FEATURE_ANONYMIZE_IP_ADDR
+#define IPACM_LOG_V4_ADDR(prefix, ip_addr) \
+	IPACMDBG_H("%s IPV4 Address x\n", (prefix) ? prefix : "");
+#else
 #define IPACM_LOG_V4_ADDR(prefix, ip_addr)								\
 	IPACMDBG_H("%s IPV4 Address %d.%d.%d.%d\n",							\
 			   (prefix) ? prefix : "",									\
 			   ((uint8_t*) ip_addr)[0],  ((uint8_t*) ip_addr)[1],		\
 			   ((uint8_t*) ip_addr)[2],  ((uint8_t*) ip_addr)[3]);
+#endif /* FEATURE_ANONYMIZE_IP_ADDR */
 
 #define IPACM_LOG_V6_ADDR(prefix, ip_addr)								\
 	IPACMDBG_H("%s IPV6 Address %02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x\n", \

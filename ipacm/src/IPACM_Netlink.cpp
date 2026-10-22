@@ -108,6 +108,11 @@ int find_mask(int ip_v4_last, int *mask_value);
 #endif /* defined(FEATURE_IPA_ANDROID)*/
 
 #define NDA_RTA(r)  ((struct rtattr*)(((char*)(r)) + NLMSG_ALIGN(sizeof(struct ndmsg))))
+#ifdef FEATURE_ANONYMIZE_IP_ADDR
+#define IPACM_LOG_IPV6_ADDR(prefix, ip_addr) \
+		IPACMDBG_H(prefix); \
+		IPACMDBG_H(" IPV6 Address x\n");
+#else
 #define IPACM_LOG_IPV6_ADDR(prefix, ip_addr)                            \
         IPACMDBG_H(prefix);                                               \
 		IPACMDBG_H(" IPV6 Address %02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x\n", \
@@ -119,7 +124,12 @@ int find_mask(int ip_v4_last, int *mask_value);
                   (int)ip_addr[10], (int)ip_addr[11],                                                       \
                   (int)ip_addr[12], (int)ip_addr[13],                                                       \
                   (int)ip_addr[14], (int)ip_addr[15]);
+#endif /* FEATURE_ANONYMIZE_IP_ADDR */
 
+#ifdef FEATURE_ANONYMIZE_IP_ADDR
+#define IPACM_LOG_IPV4_ADDR(prefix, ip_addr) \
+		IPACMDBG_H(prefix);
+#else
 #define IPACM_LOG_IPV4_ADDR(prefix, ip_addr)                            \
         IPACMDBG_H(prefix);                                               \
         IPACMDBG_H(" IPV4 Address %d.%d.%d.%d\n",                         \
@@ -127,6 +137,7 @@ int find_mask(int ip_v4_last, int *mask_value);
                     (unsigned char)(ip_addr >> 8),                          \
                     (unsigned char)(ip_addr >> 16) ,                        \
                     (unsigned char)(ip_addr >> 24));
+#endif /* FEATURE_ANONYMIZE_IP_ADDR */
 
 /*sockfd global*/
 int *p_sk_fd = NULL;

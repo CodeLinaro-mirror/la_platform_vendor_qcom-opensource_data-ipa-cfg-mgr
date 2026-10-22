@@ -101,8 +101,13 @@ public:
    static IPACM_ConntrackClient* GetInstance();
 
 #ifdef IPACM_DEBUG
+#ifdef FEATURE_ANONYMIZE_IP_ADDR
+#define iptodot(X,Y) \
+		 IPACMLOG(" %s: x\n", X);
+#else
 #define iptodot(X,Y) \
 		 IPACMLOG(" %s(0x%x): %d.%d.%d.%d\n", X, Y, ((Y>>24) & 0xFF), ((Y>>16) & 0xFF), ((Y>>8) & 0xFF), (Y & 0xFF));
+#endif /* FEATURE_ANONYMIZE_IP_ADDR */
 #endif
 
 #define log_nat(A,B,C,D,E,F,G,H,I) \

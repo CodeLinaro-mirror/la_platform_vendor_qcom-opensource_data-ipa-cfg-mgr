@@ -6701,11 +6701,15 @@ int IPACM_Wan::handle_route_del_evt(ipa_ip_type iptype)
 			evt_data.event = IPA_HANDLE_WAN_DOWN;
 			evt_data.evt_data = (void *)wandown_data;
 			/* Insert IPA_HANDLE_WAN_DOWN to command queue */
+#ifdef FEATURE_ANONYMIZE_IP_ADDR
+			IPACMDBG_H("posting IPA_HANDLE_WAN_DOWN for IPv4 (x) \n");
+#else
 			IPACMDBG_H("posting IPA_HANDLE_WAN_DOWN for IPv4 (%d.%d.%d.%d) \n",
 					(unsigned char)(wandown_data->ipv4_addr),
 					(unsigned char)(wandown_data->ipv4_addr >> 8),
 					(unsigned char)(wandown_data->ipv4_addr >> 16),
 					(unsigned char)(wandown_data->ipv4_addr >> 24));
+#endif /* FEATURE_ANONYMIZE_IP_ADDR */
 
 			IPACM_EvtDispatcher::PostEvt(&evt_data);
 			IPACMDBG_H("setup wan_up/active_v4= false \n");

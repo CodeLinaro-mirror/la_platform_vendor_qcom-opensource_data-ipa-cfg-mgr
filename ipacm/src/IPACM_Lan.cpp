@@ -1676,6 +1676,10 @@ void IPACM_Lan::event_callback(ipa_cm_event_id event, void *param)
 								{
 									it = neigh_cache.erase(it);
 								}
+								else
+								{
+									it++;
+								}
 							}
 						}
 						else

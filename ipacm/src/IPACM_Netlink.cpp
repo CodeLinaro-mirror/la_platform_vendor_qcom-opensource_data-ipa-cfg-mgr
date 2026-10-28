@@ -924,17 +924,8 @@ static int ipa_nl_decode_nlmsg
 									dev_name,
 									msg_ptr->nl_link_info.metainfo.ifi_index,
 									msg_ptr->nl_link_info.master_interface_index);
-							data_all = (ipacm_event_data_all *)calloc(1, sizeof(*data_all));
-							if(!data_all) {
-								IPACM_LOG(IPACM_LOG_ERR, "malloc failed\n");
-								ret_val = -ENOMEM;
-								goto fail;
-							}
-							data_all->if_index = msg_ptr->nl_link_info.metainfo.ifi_index;
-							data_all->master_if_index = msg_ptr->nl_link_info.master_interface_index;
-							bridge_evt_data.evt_data = data_all;
-							bridge_evt_data.event = IPA_WLAN_BRIDGE_UPDATE_EVENT;
-							IPACM_EvtDispatcher::PostEvt(&bridge_evt_data);
+							IPACM_Bridge::wlan_pending_bridge(msg_ptr->nl_link_info.metainfo.ifi_index,
+								msg_ptr->nl_link_info.master_interface_index, dev_name);
 						}
 
 						if (msg_ptr->nl_link_info.link_type == IPA_LINK_TYPE_VLAN) {
@@ -1461,7 +1452,7 @@ static int ipa_nl_decode_nlmsg
 
 							if(msg_ptr->nl_route_info.metainfo.rtm_table == RT_TABLE_COMPAT &&
 									msg_ptr->nl_route_info.attr_info.param_mask & IPA_RTA_PARAM_GATEWAY &&
-									strstr(dev_name, ETH_INTF) && IPACM_Iface::ipacmcfg->is_added_vlan_iface(dev_name))
+									is_iface_or_subiface_of(dev_name, ETH_INTF) && IPACM_Iface::ipacmcfg->is_added_vlan_iface(dev_name))
 							{
 								data_fid = (ipacm_event_data_fid *)malloc(sizeof(ipacm_event_data_fid));
 								if(data_fid == NULL)
@@ -1645,7 +1636,7 @@ static int ipa_nl_decode_nlmsg
 					}
 
 						if(msg_ptr->nl_route_info.metainfo.rtm_table == RT_TABLE_COMPAT &&
-								strstr(dev_name, ETH_INTF) && IPACM_Iface::ipacmcfg->is_added_vlan_iface(dev_name))
+								is_iface_or_subiface_of(dev_name, ETH_INTF) && IPACM_Iface::ipacmcfg->is_added_vlan_iface(dev_name))
 						{
 							data_fid = (ipacm_event_data_fid *)malloc(sizeof(ipacm_event_data_fid));
 							if(data_fid == NULL)
@@ -2971,7 +2962,7 @@ int ipa_nl_send_getroute(ipa_ip_type ip_type, char * iface_name)
 
 					if(nl_route_info_get_route.metainfo.rtm_table == RT_TABLE_COMPAT &&
 						nl_route_info_get_route.attr_info.param_mask & IPA_RTA_PARAM_GATEWAY &&
-						strstr(dev_name, ETH_INTF) && IPACM_Iface::ipacmcfg->is_added_vlan_iface(dev_name))
+						is_iface_or_subiface_of(dev_name, ETH_INTF) && IPACM_Iface::ipacmcfg->is_added_vlan_iface(dev_name))
 					{
 						data_fid = (ipacm_event_data_fid *)malloc(sizeof(ipacm_event_data_fid));
 						if(data_fid == NULL)
@@ -3149,7 +3140,7 @@ int ipa_nl_send_getroute(ipa_ip_type ip_type, char * iface_name)
 				IPACM_NL_REPORT_ADDR( " ", nl_route_info_get_route.attr_info.gateway_addr);
 
 				if(nl_route_info_get_route.metainfo.rtm_table == RT_TABLE_COMPAT &&
-						strstr(dev_name, ETH_INTF) && IPACM_Iface::ipacmcfg->is_added_vlan_iface(dev_name))
+						is_iface_or_subiface_of(dev_name, ETH_INTF) && IPACM_Iface::ipacmcfg->is_added_vlan_iface(dev_name))
 				{
 					data_fid = (ipacm_event_data_fid *)malloc(sizeof(ipacm_event_data_fid));
 					if(data_fid == NULL)

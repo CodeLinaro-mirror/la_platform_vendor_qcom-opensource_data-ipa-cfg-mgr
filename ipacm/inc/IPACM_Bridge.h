@@ -48,6 +48,7 @@ public:
 	static void handle_addr_del(const char *iface_name, int if_index,
 	                            uint32_t ipv4_addr);
 	static void handle_link_down(const char *iface_name, int if_index);
+	static void wlan_pending_bridge(int if_index, int master_ifi_index, char *iface_name);
 };
 
 #endif /* IPACM_BRIDGE_H */

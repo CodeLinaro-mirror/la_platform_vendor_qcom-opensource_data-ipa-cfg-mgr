@@ -68,6 +68,14 @@ using std::string;
 using std::set;
 using std::map;
 
+/* true if name is phys or its VLAN child "<phys>.<id>" (strstr would match eth0 in mhi_eth0.6) */
+static inline bool is_iface_or_subiface_of(const char *name, const char *phys)
+{
+	size_t len = strlen(phys);
+
+	return strncmp(name, phys, len) == 0 && (name[len] == '\0' || name[len] == '.');
+}
+
 
 typedef struct
 {

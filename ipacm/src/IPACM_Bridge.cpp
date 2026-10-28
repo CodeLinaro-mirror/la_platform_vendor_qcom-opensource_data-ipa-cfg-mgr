@@ -12,6 +12,7 @@ SPDX-License-Identifier: BSD-3-Clause-Clear
 
 #include <string.h>
 #include <IPACM_Bridge.h>
+#include "IPACM_Netlink.h"
 #include "IPACM_Wan.h"
 
 std::unordered_map<int, bridge_info_t> IPACM_Bridge::bridges;
@@ -181,5 +182,51 @@ void IPACM_Bridge::handle_link_down(const char *iface_name, int if_index)
 	if (IPACM_Iface::ipacmcfg->DelPrivateSubnetByIfIndex(if_index) == false)
 	{
 		IPACM_LOG(IPACM_LOG_ERR, "Failed to delete private subnet for %s\n", iface_name);
+	}
+}
+
+void IPACM_Bridge::wlan_pending_bridge(int if_index, int master_ifi_index, char *iface_name)
+{
+	int ret = 0;
+	char master_dev_name[IF_NAME_LEN] = {0};
+	uint32_t br_v4_addr = 0, br_v4_mask = 0;
+	ipa_bridge_vlan_mapping_info mapping_info = {};
+	IPACM_Config *config = IPACM_Iface::ipacmcfg;
+
+	ret = ipa_get_if_name(master_dev_name, master_ifi_index);
+	if (ret != IPACM_SUCCESS)
+	{
+		IPACM_LOG(IPACM_LOG_ERR, "Failed to get name for bridge idx: %d\n", master_ifi_index);
+		return;
+	}
+	IPACM_LOG(IPACM_LOG_DEBUG, "Received bridge idx: %d, name: %s\n",
+	          master_ifi_index, master_dev_name);
+
+	if (strncmp(master_dev_name, BRIDGE_0, IF_NAME_LEN) == 0)
+	{
+		IPACM_LOG(IPACM_LOG_ERR, "Not handling for default bridge\n");
+		return;
+	}
+
+	mapping_info.vlan_id = DUMMY_VLAN_ID_BASE + if_index;
+	if (config->get_bridge_vlan_mapping(&mapping_info, true))
+	{
+		memset(&mapping_info, 0, sizeof(mapping_info));
+		mapping_info.vlan_id = DUMMY_VLAN_ID_BASE + if_index;
+		strlcpy(mapping_info.bridge_name, master_dev_name, IF_NAME_LEN);
+		IPACM_Iface::iface_addr_query(master_ifi_index, false, &br_v4_addr, &br_v4_mask);
+		IPACM_LOG(IPACM_LOG_DEBUG, "Received bridge V4: 0x%x mask: 0x%x\n", br_v4_addr, br_v4_mask);
+		mapping_info.bridge_ipv4 = br_v4_addr;
+		mapping_info.subnet_mask = br_v4_mask;
+		mapping_info.master_if_index = master_ifi_index;
+		config->add_dummy_vlan_mapping(master_dev_name, iface_name, if_index);
+		config->add_bridge_vlan_mapping(&mapping_info);
+		mapping_info.status = 1;
+		config->add_bridge_vlan_mapping(&mapping_info);
+	}
+	else
+	{
+		IPACM_LOG(IPACM_LOG_DEBUG, "bridge mapping is already present for vid %d with %s\n",
+		          mapping_info.vlan_id, mapping_info.bridge_name);
 	}
 }

@@ -5800,7 +5800,7 @@ int IPACM_Wlan::handle_wlan_qos_route_rule(uint8_t *client_mac,
 
 					if (IPACM_Iface::ipacmcfg->GetIPAVer() >= IPA_HW_v4_0)
 						rt_rule_entry->rule.hashable = true;
-					if ((ipv6_addr[0] || ipv6_addr[1] || ipv6_addr[2] ||
+					if ((ipv6_addr != NULL) && (ipv6_addr[0] || ipv6_addr[1] || ipv6_addr[2] ||
 						ipv6_addr[3]))
 					{
 						rt_rule_entry->rule.attrib.attrib_mask |= IPA_FLT_DST_ADDR;
@@ -6338,7 +6338,7 @@ int IPACM_Wlan::handle_wlan_qos_route_rule_ext_v2(uint8_t *client_mac,
 						get_client_memptr(wlan_client, wlan_index)->dl_cnt_idx;
 					IPACM_LOG(IPACM_LOG_DEBUG, "wlan_client v6 dl index (%d) \n", rt_rule_entry->rule.cnt_idx);
 
-					if ((ipv6_addr[0] || ipv6_addr[1] || ipv6_addr[2] ||
+					if ((ipv6_addr != NULL) && (ipv6_addr[0] || ipv6_addr[1] || ipv6_addr[2] ||
 						ipv6_addr[3]))
 					{
 						rt_rule_entry->rule.attrib.attrib_mask |= IPA_FLT_DST_ADDR;
@@ -6635,7 +6635,8 @@ int IPACM_Wlan::if_wlan_client_qos_rule_needed(uint8_t * client_mac,
 			return ret;
 		}
 
-		if (it_qos_client->v6_ip_addr[0] &&
+		if ((ipv6_addr != NULL) &&
+			it_qos_client->v6_ip_addr[0] &&
 			it_qos_client->v6_ip_addr[0] == ipv6_addr[0] &&
 			it_qos_client->v6_ip_addr[1] == ipv6_addr[1] &&
 			it_qos_client->v6_ip_addr[2] == ipv6_addr[2] &&

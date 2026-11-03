@@ -4065,54 +4065,6 @@ int IPACM_Wlan::handle_wlan_vlan_neighbor(ipacm_event_data_all *data)
 	{
 		/* Add NAT rules after ipv4 RT rules are set */
 		HandleNeighIpAddrAddEvt(data);
-
-		/*
-		* if this is the first time we have this global ipv6 prefix (or this
-		* is the default pdn prefix) we can notify WAN that it is a v6 vlan pdn
-		*/
-		/* Posting the IPA_ROUTE_ADD_VLAN_PDN_EVENT for wlan incase of wlan interface goes down/up
-		once neigh is recieved */
-		if(new_prefix || ((data->iptype == IPA_IP_v6) && IPACM_Iface::ipacmcfg->is_offload_ipv6_prefix(data->ipv6_addr)))
-		{
-			ipacm_cmd_q_data evt_data;
-			ipacm_event_route_vlan *route_evt_data;
-
-			check_vlan_PDNUp(IPA_IP_v6);
-
-			IPACM_LOG(IPACM_LOG_INFO, "generating IPA_ROUTE_ADD_VLAN_PDN_EVENT, "
-						  "new_prefix %d, prefixes 0x[%X][%X], 0x[%X][%X]\n",
-						new_prefix,
-						IPACM_Wan::backhaul_ipv6_prefix[0],
-						IPACM_Wan::backhaul_ipv6_prefix[1],
-						data->ipv6_addr[0],
-						data->ipv6_addr[1]);
-
-			evt_data.event = IPA_ROUTE_ADD_VLAN_PDN_EVENT;
-			route_evt_data = (ipacm_event_route_vlan *)malloc(sizeof(ipacm_event_route_vlan));
-			if(!route_evt_data)
-			{
-				IPACM_LOG(IPACM_LOG_ERR, "couldn't allocate memory for new vlan pdn event\n");
-				return IPACM_FAILURE;
-			}
-			memset(route_evt_data, 0, sizeof(ipacm_event_route_vlan));
-
-			uint32_t ip4_addr;
-			if(get_wlan_client_ip4_addr(data->mac_addr, ip4_addr, vlan_id) == IPACM_SUCCESS) {
-				IPACM_LOG(IPACM_LOG_DEBUG, "ipv4 address 0x%X is valid, generate IPA_ROUTE_ADD_VLAN_PDN_EVENT v4 as well\n", ip4_addr);
-				route_evt_data->iptype = IPA_IP_MAX;
-				route_evt_data->wan_ipv4_addr = IPA_DUMMY_PREFIX;
-			}
-			else {
-				route_evt_data->iptype = IPA_IP_v6;
-				IPACM_LOG(IPACM_LOG_ERR, "ipv4 address is not valid, don't generate IPA_ROUTE_ADD_VLAN_PDN_EVENT v4\n");
-			}
-			route_evt_data->VlanID = vlan_id;
-			route_evt_data->wan_ipv6_prefix[0] = data->ipv6_addr[0];
-			route_evt_data->wan_ipv6_prefix[1] = data->ipv6_addr[1];
-			evt_data.evt_data = route_evt_data;
-			IPACM_EvtDispatcher::PostEvt(&evt_data);
-		}
-
 	}
 
 	return IPACM_SUCCESS;

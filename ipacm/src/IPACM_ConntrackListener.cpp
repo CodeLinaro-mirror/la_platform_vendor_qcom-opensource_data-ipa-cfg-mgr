@@ -1247,13 +1247,6 @@ void IPACM_ConntrackListener::HandleVlanUpV6(void *in_param)
 		return;
 	}
 
-	/* we exceeded max num pdns */
-	if(num_v6_vlan_pdns >= IPA_MAX_NUM_HW_PDNS)
-	{
-		IPACM_LOG(IPACM_LOG_ERR, "MAX PDN Exceeded!\n");
-		return;
-	}
-
 	IPACM_LOG(IPACM_LOG_DEBUG, "ipv6 prefix for new PDN 0x%08x:%08x\n", vlanup_data->ipv6_prefix[0], vlanup_data->ipv6_prefix[1]);
 
 	if(!vlanup_data->ipv6_prefix[0] || !vlanup_data->ipv6_prefix[1])
@@ -1274,19 +1267,36 @@ void IPACM_ConntrackListener::HandleVlanUpV6(void *in_param)
 			if((v6_vlan_pdns[i].ipv6_prefix[0] == vlanup_data->ipv6_prefix[0]) &&
 				(v6_vlan_pdns[i].ipv6_prefix[1] == vlanup_data->ipv6_prefix[1]))
 			{
-				for(int j = 0; j < v6_vlan_pdns[i].VID_cnt; j ++)
+				int available_idx = -1;
+				for(int j = 0; j < IPA_MAX_NUM_SW_PDNS; j ++)
 				{
 					if (vlanup_data->VlanID == v6_vlan_pdns[i].associated_VIDs[j])
 					{
 						IPACM_LOG(IPACM_LOG_DEBUG, "found existing ipv6 PDN entry in %d, with vlan %d\n", i, vlanup_data->VlanID);
 						return;
 					}
+					else if((v6_vlan_pdns[i].associated_VIDs[j] == 0) && (available_idx == -1))
+					{
+						available_idx = j;
+					}
 				}
-				IPACM_LOG(IPACM_LOG_DEBUG, "found existing PDN entry in %d, but got new VLAN id. Adding vlan %d to the entry\n", i, vlanup_data->VlanID);
-				v6_vlan_pdns[i].associated_VIDs[v6_vlan_pdns[i].VID_cnt] = vlanup_data->VlanID;
-				v6_vlan_pdns[i].VID_cnt++;
+				if(available_idx != -1)
+				{
+					IPACM_LOG(IPACM_LOG_DEBUG, "found existing ipv6 PDN entry in %d, but got new VLAN id. Adding vlan %d at idx %d\n",
+						i, vlanup_data->VlanID, available_idx);
+					v6_vlan_pdns[i].associated_VIDs[available_idx] = vlanup_data->VlanID;
+					v6_vlan_pdns[i].VID_cnt++;
+					return;
+				}
+				IPACM_LOG(IPACM_LOG_ERR, "No free VID slot in existing V6 PDN slot %d\n", i);
 				return;
 			}
+		}
+
+		if(num_v6_vlan_pdns >= IPA_MAX_NUM_HW_PDNS)
+		{
+			IPACM_LOG(IPACM_LOG_ERR, "MAX PDN Exceeded!\n");
+			return;
 		}
 
 		for(int i = 0; i < IPA_MAX_NUM_HW_PDNS; i++)
@@ -3749,7 +3759,7 @@ void IPACM_ConntrackListener::ProcessTCPorUDPMsg_v6(const ipacm_ct_evt_data* evt
 						v6_vlan_pdns[i].ipv6_prefix[1] ==
 						((((Ipv6IpAddress &)entry.GetPublicIp()).GetMsb()) & 0x00000000FFFFFFFF))
 					{
-						for(vlan_idx = 0; vlan_idx < v6_vlan_pdns[i].VID_cnt; vlan_idx++)
+						for(vlan_idx = 0; vlan_idx < IPA_MAX_NUM_SW_PDNS; vlan_idx++)
 						{
 							if(VlanID == v6_vlan_pdns[i].associated_VIDs[vlan_idx])
 							{
@@ -3803,7 +3813,7 @@ void IPACM_ConntrackListener::ProcessTCPorUDPMsg_v6(const ipacm_ct_evt_data* evt
 						v6_vlan_pdns[i].ipv6_prefix[1] ==
 						((((Ipv6IpAddress &)entry.GetPublicIp()).GetMsb()) & 0x00000000FFFFFFFF))
 					{
-						for(vlan_idx = 0; vlan_idx < v6_vlan_pdns[i].VID_cnt; vlan_idx++)
+						for(vlan_idx = 0; vlan_idx < IPA_MAX_NUM_SW_PDNS; vlan_idx++)
 						{
 							if(VlanID == v6_vlan_pdns[i].associated_VIDs[vlan_idx])
 							{

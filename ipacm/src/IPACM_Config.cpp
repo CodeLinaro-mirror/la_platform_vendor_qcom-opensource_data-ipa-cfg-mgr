@@ -275,6 +275,7 @@ IPACM_Config::IPACM_Config()
 	pthread_mutex_init(&nat_iface_lock, NULL);
 	pthread_mutex_init(&qos_param_list_lock, NULL);
 	pthread_mutex_init(&qos_param_list_lock, NULL);
+	pthread_mutex_init(&ip_collision_lock, NULL);
 	IPACM_LOG(IPACM_LOG_DEBUG, " create IPACM_Config constructor\n");
 	return;
 }

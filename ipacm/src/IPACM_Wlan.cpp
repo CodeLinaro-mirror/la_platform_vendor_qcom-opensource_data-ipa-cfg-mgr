@@ -1399,7 +1399,7 @@ void IPACM_Wlan::event_callback(ipa_cm_event_id event, void *param)
 					IPACM_LOG(IPACM_LOG_DEBUG, "Received bridge idx: %d, name: %s\n",
 						data->master_if_index, master_dev_name);
 				}
-				if(strncmp(master_dev_name, BRIDGE_0, strlen(master_dev_name)) == 0)
+				if(strncmp(master_dev_name, BRIDGE_0, IF_NAME_LEN) == 0)
 				{
 					IPACM_LOG(IPACM_LOG_ERR, "Not handling for default bridge\n");
 					return;
@@ -1407,18 +1407,25 @@ void IPACM_Wlan::event_callback(ipa_cm_event_id event, void *param)
 
 				memset(&mapping_info, 0, sizeof(mapping_info));
 				mapping_info.vlan_id = DUMMY_VLAN_ID_BASE+data->if_index;
-				strlcpy(mapping_info.bridge_name, master_dev_name, IF_NAME_LEN);
-				IPACM_Iface::iface_addr_query(data->master_if_index,
-								false, &br_v4_addr, &br_v4_mask);
-				IPACM_LOG(IPACM_LOG_DEBUG, "Received bridge V4: 0x%x mask: 0x%x\n", br_v4_addr, br_v4_mask);
-				mapping_info.bridge_ipv4 = br_v4_addr;
-				mapping_info.subnet_mask = br_v4_mask;
-				mapping_info.master_if_index = data->master_if_index;
+				if(IPACM_Iface::ipacmcfg->get_bridge_vlan_mapping(&mapping_info, true))
+				{
+					strlcpy(mapping_info.bridge_name, master_dev_name, IF_NAME_LEN);
+					IPACM_Iface::iface_addr_query(data->master_if_index,
+									false, &br_v4_addr, &br_v4_mask);
+					IPACM_LOG(IPACM_LOG_DEBUG, "Received bridge V4: 0x%x mask: 0x%x\n", br_v4_addr, br_v4_mask);
+					mapping_info.bridge_ipv4 = br_v4_addr;
+					mapping_info.subnet_mask = br_v4_mask;
+					mapping_info.master_if_index = data->master_if_index;
 
-				config->add_dummy_vlan_mapping(&master_dev_name[0], dev_name, data->if_index);
-				config->add_bridge_vlan_mapping(&mapping_info);
-				mapping_info.status = 1;
-				config->add_bridge_vlan_mapping(&mapping_info);
+					config->add_dummy_vlan_mapping(&master_dev_name[0], dev_name, data->if_index);
+					config->add_bridge_vlan_mapping(&mapping_info);
+					mapping_info.status = 1;
+					config->add_bridge_vlan_mapping(&mapping_info);
+				}
+				else
+				{
+					IPACM_LOG(IPACM_LOG_DEBUG, "bridge mapping is already present for vid %d with %s", mapping_info.vlan_id, mapping_info.bridge_name);
+				}
 			}
 		}
 		break;

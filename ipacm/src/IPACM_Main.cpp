@@ -663,7 +663,7 @@ void* ipa_driver_msg_notifier(void *param)
 			memcpy(&event_ecm, buffer + sizeof(struct ipa_msg_meta), sizeof(struct ipa_ecm_msg));
 			IPACM_LOG(IPACM_LOG_DEBUG, "Received ECM_DISCONNECT name: %s\n",event_ecm.name);
 			if(IPACM_Iface::ipacmcfg->eth_wan_iface_table_idx >= 0 &&
-				strstr(event_ecm.name, ETH_INTF))
+				is_iface_or_subiface_of(event_ecm.name, ETH_INTF))
 			{
 				data_fid2 = (ipacm_event_data_fid *)malloc(sizeof(ipacm_event_data_fid));
 				if(data_fid2 == NULL)

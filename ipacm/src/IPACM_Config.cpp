@@ -1990,7 +1990,7 @@ void IPACM_Config::restore_vlan_nat_ifaces(const char *phys_iface_name)
 
 	for(it_vlan = m_vlan_iface.begin(); it_vlan != m_vlan_iface.end(); it_vlan++)
 	{
-		if(strstr(it_vlan->vlan_iface_name, phys_iface_name))
+		if(is_iface_or_subiface_of(it_vlan->vlan_iface_name, phys_iface_name))
 		{
 			AddNatIfaces(it_vlan->vlan_iface_name);
 			IPACM_LOG(IPACM_LOG_DEBUG, "restored VLAN iface %s to nat ifaces.\n", it_vlan->vlan_iface_name);
@@ -2449,7 +2449,7 @@ void IPACM_Config::post_eth_bridge_add_vlan_id_event(const char *iface_name)
 
     for(it_vlan = m_vlan_iface.begin(); it_vlan != m_vlan_iface.end(); it_vlan++)
     {
-        if (strstr(it_vlan->vlan_iface_name, iface_name))
+        if (is_iface_or_subiface_of(it_vlan->vlan_iface_name, iface_name))
         {
             evt_data_eth_bridge = (ipacm_event_eth_bridge*)malloc(sizeof(*evt_data_eth_bridge));
             if(evt_data_eth_bridge == NULL)
@@ -2770,9 +2770,10 @@ int IPACM_Config::get_iface_vlan_ids(char *phys_iface_name, uint16_t *Ids)
 		return false;
 	}
 
+	/* entries are "<phys>.<id>", or the bare name for a non-VLAN iface (dummy mapping) */
 	for(it_vlan = m_vlan_iface.begin(); it_vlan != m_vlan_iface.end() && cnt < IPA_MAX_NUM_OFFLOAD_VLANS; it_vlan++)
 	{
-		if(strstr(it_vlan->vlan_iface_name, phys_iface_name))
+		if(is_iface_or_subiface_of(it_vlan->vlan_iface_name, phys_iface_name))
 		{
 			IPACM_LOG(IPACM_LOG_DEBUG, "Found vlan iface in vlan list: %s\n", it_vlan->vlan_iface_name);
 			Ids[cnt] = it_vlan->vlan_id;
@@ -2783,7 +2784,7 @@ int IPACM_Config::get_iface_vlan_ids(char *phys_iface_name, uint16_t *Ids)
 #ifdef IPA_L2TP_TUNNEL_UDP
 	for(it_mapping = m_l2tp_vlan_mapping.begin(); it_mapping != m_l2tp_vlan_mapping.end(); it_mapping++)
 	{
-		if(strstr(it_mapping->vlan_iface_name, phys_iface_name))
+		if(is_iface_or_subiface_of(it_mapping->vlan_iface_name, phys_iface_name))
 		{
 			IPACM_LOG(IPACM_LOG_DEBUG, "Found l2tp dummy vlan id: %d\n", it_mapping->l2tp_bridge_vlan_id);
 			Ids[cnt] = it_mapping->l2tp_bridge_vlan_id;
@@ -3536,8 +3537,7 @@ void IPACM_Config::add_dummy_vlan_mapping(char *bridge_iface, char* client_iface
 		IPACM_Iface::ipacmcfg->get_vlan_id(client_iface, &vlan_id);
 #endif
 
-		if(strncmp(bridge_iface, BRIDGE_0,
-				strlen(bridge_iface)) == 0)
+		if(strncmp(bridge_iface, BRIDGE_0, IF_NAME_LEN) == 0)
 		{
 			/* If existing vlan is found but the bridge iface
 			 * is now which is brigde 0 then
@@ -3560,8 +3560,7 @@ void IPACM_Config::add_dummy_vlan_mapping(char *bridge_iface, char* client_iface
 
 	if(!ent_exist)
 	{
-		if(strncmp(bridge_iface, BRIDGE_0,
-					strlen(bridge_iface)) == 0)
+		if(strncmp(bridge_iface, BRIDGE_0, IF_NAME_LEN) == 0)
 		{
 			IPACM_LOG(IPACM_LOG_DEBUG, "Neigh recevied for bridge0 client...Ignoring!\n");
 		}
@@ -3591,8 +3590,7 @@ void IPACM_Config::del_dummy_vlan_mapping(char *bridge_iface, char* client_iface
 
 	if(IPACM_Iface::ipacmcfg->is_added_vlan_iface(client_iface))
 	{
-		if(strncmp(bridge_iface, BRIDGE_0,
-				strlen(bridge_iface)) != 0)
+		if(strncmp(bridge_iface, BRIDGE_0, IF_NAME_LEN) != 0)
 		{
 			IPACM_LOG(IPACM_LOG_DEBUG, "Found dummy mapping for : %s with vid : %d. Deleting from vlan list\n", client_iface, DUMMY_VLAN_ID_BASE + if_index);
 			memset(&vlan_info, 0, sizeof(vlan_info));

@@ -1713,7 +1713,7 @@ void IPACM_Lan::event_callback(ipa_cm_event_id event, void *param)
 				IPACM_LOG(IPACM_LOG_ERR, "Received empty vlan iface down info\n");
 				return;
 			}
-			if(strstr(del_vlan_info->vlan_iface_name, dev_name))
+			if(is_iface_or_subiface_of(del_vlan_info->vlan_iface_name, dev_name))
 			{
 				int cnt;
 				int num_eth_client_tmp = num_eth_client;
@@ -14840,9 +14840,9 @@ int IPACM_Lan::eth_bridge_del_hdr_proc_ctx(uint32_t hdr_proc_ctx_hdl)
 /* check if the event is associated with vlan interface */
 bool IPACM_Lan::is_vlan_event(char *event_iface_name)
 {
-	string selfDevName(dev_name), eventInterfaceName(event_iface_name);
-	/* expect full match from head eth0.10 = eth0 but mhi_eth0.10 != eth0 */
-	if (eventInterfaceName.find(selfDevName) != 0) {
+	string eventInterfaceName(event_iface_name);
+	/* expect full match from head eth0.10 = eth0 but mhi_eth0.10 != eth0 (and eth01.10 != eth0) */
+	if (!is_iface_or_subiface_of(event_iface_name, dev_name)) {
 		IPACM_LOG(IPACM_LOG_DEBUG, "dev_name %s is not a substring of event_iface_name %s\n", dev_name, event_iface_name);
 		return false;
 	}

@@ -2126,17 +2126,14 @@ static int ipa_nl_decode_nlmsg
 								else
 #endif
 								{
-									vlan_data = (ipacm_event_data_all *)calloc(1, sizeof(*vlan_data));
-									if(!vlan_data) {
-										IPACM_LOG(IPACM_LOG_ERR, "malloc failed\n");
-										ret_val = -ENOMEM;
-										goto fail;
+									if((msg_ptr->nl_neigh_info.master_interface_index != 0) &&
+										(idx != INVALID_IFACE) && (config->iface_table[idx].if_cat != WAN_IF) &&
+										(strncmp(dev_name, WLAN_INTF, strlen(WLAN_INTF)) == 0))
+									{
+										IPACM_LOG(IPACM_LOG_DEBUG, "Adding wlan bridge mapping\n");
+										IPACM_Bridge::wlan_pending_bridge(msg_ptr->nl_neigh_info.metainfo.ndm_ifindex,
+										msg_ptr->nl_neigh_info.master_interface_index, dev_name);
 									}
-									vlan_data->if_index = msg_ptr->nl_neigh_info.metainfo.ndm_ifindex;
-									vlan_data->master_if_index = msg_ptr->nl_neigh_info.master_interface_index;
-									bridge_evt_data.evt_data = vlan_data;
-									bridge_evt_data.event = IPA_WLAN_BRIDGE_UPDATE_EVENT;
-									IPACM_EvtDispatcher::PostEvt(&bridge_evt_data);
 								}
 							}
 						}

@@ -120,7 +120,6 @@ const char *ipacm_event_name[] = {
 #endif
 	__stringify(IPA_WAN_GW_ADDR_ADD_EVENT),                /* ipacm_event_data_addr */
 	__stringify(IPA_EXTERNAL_EVENT_MAX),
-	__stringify(IPA_WLAN_BRIDGE_UPDATE_EVENT),             /* ipacm_event_data_all */
 	__stringify(IPA_HANDLE_WAN_UP),                        /* ipacm_event_iface_up  */
 	__stringify(IPA_HANDLE_WAN_DOWN),                      /* ipacm_event_iface_up  */
 	__stringify(IPA_HANDLE_WAN_UP_V6),                     /* NULL */

@@ -26,39 +26,9 @@ WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
 OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN
 IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-Changes from Qualcomm Innovation Center are provided under the following license:
-
-Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted (subject to the limitations in the
-disclaimer below) provided that the following conditions are met:
-
-    * Redistributions of source code must retain the above copyright
-      notice, this list of conditions and the following disclaimer.
-
-   * Redistributions in binary form must reproduce the above
-     copyright notice, this list of conditions and the following
-      disclaimer in the documentation and/or other materials provided
-     with the distribution.
-
-   * Neither the name of Qualcomm Innovation Center, Inc. nor the names of its
-     contributors may be used to endorse or promote products derived
-     from this software without specific prior written permission.
-
-NO EXPRESS OR IMPLIED LICENSES TO ANY PARTY'S PATENT RIGHTS ARE
-GRANTED BY THIS LICENSE. THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT
-HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED
-WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
-IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
-ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE
-GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
-INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER
-IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
-OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN
-IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE
+Changes from Qualcomm Technologies, Inc. are provided under the following license:
+Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+SPDX-License-Identifier: BSD-3-Clause-Clear.
 */
 /*
  * ​​​​​Changes from Qualcomm Innovation Center are provided under the following license:
@@ -287,10 +257,10 @@ public:
 #endif
 	static void coalesce_config(uint8_t qmap_id, bool tcp_enable, bool udp_enable)
 	{
-		if (qmap_id >= IPA_MAX_NUM_SW_PDNS)
+		if (qmap_id >= IPA_MAX_COALESCE_PDNS)
 		{
 			IPACMERR("qmap_id (%d) beyond the Max range (%d), abort\n",
-				qmap_id, IPA_MAX_NUM_SW_PDNS);
+				qmap_id, IPA_MAX_COALESCE_PDNS);
 			return ;
 		}
 
@@ -307,7 +277,7 @@ public:
 	{
 		int i;
 		/* reset coalesce settings on all modem interfaces */
-		for (i = 0; i < IPA_MAX_NUM_SW_PDNS; i++)
+		for (i = 0; i < IPA_MAX_COALESCE_PDNS; i++)
 			IPACM_Wan::coalesce_config(i, false, false);
 		return ;
 	}
@@ -372,7 +342,7 @@ public:
 #endif
 
 	/* indicate coalesce support on tcp or udp*/
-	static ipacm_coalesce coalesce_enable_info[IPA_MAX_NUM_SW_PDNS];
+	static ipacm_coalesce coalesce_enable_info[IPA_MAX_COALESCE_PDNS];
 
 private:
 

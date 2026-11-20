@@ -206,7 +206,7 @@ void* firewall_monitor(void *param)
 	int inotify_fd;
 	ipacm_cmd_q_data evt_data;
 	IPACM_Config* config;
-	uint32_t mask = IN_CLOSE_WRITE | IN_MOVE; // IN_CLOSE_WRITE is correct flag to get the event when file write fully completes.
+	uint32_t mask = IN_MODIFY | IN_MOVE;
 
 	inotify_fd = inotify_init();
 	if (inotify_fd < 0)
@@ -258,7 +258,7 @@ void* firewall_monitor(void *param)
 
 		if (event->len > 0)
 		{
-			if ( (event->mask & IN_CLOSE_WRITE) || (event->mask & IN_MOVE))
+			if ( (event->mask & IN_MODIFY) || (event->mask & IN_MOVE))
 			{
 				if (event->mask & IN_ISDIR)
 				{

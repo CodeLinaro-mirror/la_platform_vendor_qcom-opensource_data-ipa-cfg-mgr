@@ -429,6 +429,7 @@ typedef enum
 	IPA_QOS_RULE_FLUSH_EVENT,                 /* ipacm_qos_rule_flush_event */
 	IPA_HANDLE_NEW_NEIGH_EVENT,               /* ipacm_event_data_fid */
 	IPA_WAN_GW_ADDR_ADD_EVENT,                /* ipacm_event_data_addr */
+	IPA_DSCPREMARK_CONFIG_UPDATE_EVENT,    /* ipacm_event_dscpremark */
 	IPACM_EVENT_MAX
 } ipa_cm_event_id;
 
@@ -557,6 +558,12 @@ typedef struct _ipacm_event_data_fid
 	bool mlo_enabled;
 	bool is_ppp_iface;
 } ipacm_event_data_fid;
+
+/* payload for IPA_DSCPREMARK_CONFIG_UPDATE_EVENT */
+typedef struct
+{
+	bool enable;
+} ipacm_event_dscpremark;
 
 typedef struct
 {

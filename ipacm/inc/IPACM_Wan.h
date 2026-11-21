@@ -100,6 +100,8 @@ extern int bool_dual_backhaul;
 typedef struct _wan_client_rt_hdl
 {
 	uint32_t wan_rt_rule_hdl_v4;
+	/* BE dscp-remark: MARK_DSCP(0) proc-ctx attached to this client's v4 uplink rule */
+	uint32_t dscpremark_hpc_hdl_v4;
 }wan_client_rt_hdl;
 
 typedef struct _ipa_wan_client
@@ -597,9 +599,14 @@ private:
 	uint32_t hdr_hdl_sta_v6;
 	uint32_t proc_hdl_sta_v4;
 	uint32_t proc_hdl_sta_v6;
+	/* BE uplink DSCP-remark feature state and handles (one slot per tx prop) */
+	static bool dscpremark_enable;
+	uint32_t *dscpremark_hpc_hdl_v4;
+	uint32_t *dscpremark_hpc_hdl_v6;
 	uint32_t firewall_hdl_v4[IPACM_MAX_FIREWALL_ENTRIES];
 	uint32_t firewall_hdl_v6[IPACM_MAX_FIREWALL_ENTRIES];
 	uint32_t dft_wan_fl_hdl[IPA_NUM_DEFAULT_WAN_FILTER_RULES];
+	uint32_t nonhash_guard_flt_rule_hdl; /* non-hash guard rule tied to dft_wan_fl_hdl[1]'s lifecycle */
 #ifdef FEATURE_IPV6_NAT
 	uint32_t ipv6_ula_prefix_hdl;
 #endif
@@ -805,6 +812,13 @@ private:
 				{
 					return IPACM_FAILURE;
 				}
+
+				/* BE dscp-remark: release proc-ctx attached to this client rule, if any */
+				if (get_client_memptr(wan_client, clt_indx)->wan_rt_hdl[tx_index].dscpremark_hpc_hdl_v4 != 0)
+				{
+					m_header.DeleteHeaderProcCtx(get_client_memptr(wan_client, clt_indx)->wan_rt_hdl[tx_index].dscpremark_hpc_hdl_v4);
+					get_client_memptr(wan_client, clt_indx)->wan_rt_hdl[tx_index].dscpremark_hpc_hdl_v4 = 0;
+				}
 			}
 		     } /* end of for loop */
 
@@ -841,6 +855,14 @@ private:
 								{
 									return IPACM_FAILURE;
 								}
+
+								/* BE dscp-remark: release proc-ctx attached to the v6 uplink rule, if any */
+								if (it->second.hdl_v6[tx_index].dscpremark_hpc_hdl_v6 != 0)
+								{
+									m_header.DeleteHeaderProcCtx(it->second.hdl_v6[tx_index].dscpremark_hpc_hdl_v6);
+									it->second.hdl_v6[tx_index].dscpremark_hpc_hdl_v6 = 0;
+								}
+
 								rt_hdl = it->second.hdl_v6[tx_index].rt_rule_hdl_v6_wan;
 								if(m_routing.DeleteRoutingHdl(rt_hdl, IPA_IP_v6) == false)
 								{
@@ -879,6 +901,16 @@ private:
 	   (i.e. has at least one tx property with a non-zero tc_bmap). Only such
 	   an instance may run the UL QoS delete+install on the shared qos list. */
 	bool has_ul_qos_capable_pipe(void);
+	/* BE uplink DSCP-remark-to-0 (QoS-independent) route rule handling.
+	   Modifies the existing default WAN route rule in place: attach == true
+	   points it at a MARK_DSCP(0) proc-ctx, attach == false reverts it. */
+	int modify_dscpremark_route_rule(ipa_ip_type iptype, bool attach);
+	/* Same MARK_DSCP(0) treatment for a specific WAN client's uplink route rule(s),
+	   which sit at higher priority than the default rule. Uses the client's own
+	   header handle. */
+	int modify_dscpremark_wan_client_route_rule(int wan_index, ipa_ip_type iptype, bool attach);
+	/* Leak-safety net: drop held proc-ctx handles on WAN-down */
+	int delete_dscpremark_proc_ctx(ipa_ip_type iptype);
 
 	/* handle new_address event */
 	int handle_addr_evt(ipacm_event_data_addr *data);

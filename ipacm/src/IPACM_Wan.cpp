@@ -64,6 +64,7 @@
 
 bool IPACM_Wan::wan_up = false;
 bool IPACM_Wan::wan_up_v6 = false;
+bool IPACM_Wan::dscpremark_enable = false;
 uint8_t IPACM_Wan::xlat_mux_id = 0;
 
 uint32_t IPACM_Wan::curr_wan_ip = 0;
@@ -171,6 +172,8 @@ IPACM_Wan::IPACM_Wan(int iface_index,
 	num_firewall_v6 = 0;
 	wan_route_rule_v4_hdl = NULL;
 	wan_route_rule_v6_hdl = NULL;
+	dscpremark_hpc_hdl_v4 = NULL;
+	dscpremark_hpc_hdl_v6 = NULL;
 	wan_client = NULL;
 	wan_client_len = 0;
 	is_default_gateway = true;
@@ -179,6 +182,8 @@ IPACM_Wan::IPACM_Wan(int iface_index,
 	{
 		wan_route_rule_v4_hdl = (uint32_t *)calloc(iface_query->num_tx_props, sizeof(uint32_t));
 		wan_route_rule_v6_hdl = (uint32_t *)calloc(iface_query->num_tx_props, sizeof(uint32_t));
+		dscpremark_hpc_hdl_v4 = (uint32_t *)calloc(iface_query->num_tx_props, sizeof(uint32_t));
+		dscpremark_hpc_hdl_v6 = (uint32_t *)calloc(iface_query->num_tx_props, sizeof(uint32_t));
 		IPACM_LOG(IPACM_LOG_INFO, "IPACM->IPACM_Wan(%d) constructor: Tx:%d\n", ipa_if_num, iface_query->num_tx_props);
 	}
 	m_is_sta_mode = is_sta_mode;
@@ -212,6 +217,7 @@ IPACM_Wan::IPACM_Wan(int iface_index,
 	num_ipv6_dest_flt_rule = 0;
 	memset(ipv6_dest_flt_rule_hdl, 0, MAX_DEFAULT_v6_ROUTE_RULES*sizeof(uint32_t));
 	memset(dft_wan_fl_hdl, 0, IPA_NUM_DEFAULT_WAN_FILTER_RULES*sizeof(uint32_t));
+	nonhash_guard_flt_rule_hdl = 0;
 	memset(ipv6_prefix, 0, sizeof(ipv6_prefix));
 	memset(m_ipv6_addr, 0, sizeof(m_ipv6_addr));
 	memset(wan_v6_addr_gw, 0, sizeof(wan_v6_addr_gw));
@@ -381,6 +387,14 @@ IPACM_Wan::~IPACM_Wan()
 	if (wan_route_rule_v6_hdl != NULL)
 	{
 		free(wan_route_rule_v6_hdl);
+	}
+	if (dscpremark_hpc_hdl_v4 != NULL)
+	{
+		free(dscpremark_hpc_hdl_v4);
+	}
+	if (dscpremark_hpc_hdl_v6 != NULL)
+	{
+		free(dscpremark_hpc_hdl_v6);
 	}
 	if (wan_client != NULL)
 	{
@@ -1810,6 +1824,48 @@ void IPACM_Wan::event_callback(ipa_cm_event_id event, void *param)
 		else
 		{
 			IPACM_LOG(IPACM_LOG_DEBUG, "v6 wan if dont up, not installing v6 qos rules\n");
+		}
+		break;
+	case IPA_DSCPREMARK_CONFIG_UPDATE_EVENT:
+		{
+			ipacm_event_dscpremark *dscpremark_data;
+			dscpremark_data = (ipacm_event_dscpremark *)param;
+			IPACM_LOG(IPACM_LOG_DEBUG, "Received IPA_DSCPREMARK_CONFIG_UPDATE_EVENT enable(%d)\n",
+				dscpremark_data->enable);
+
+			dscpremark_enable = dscpremark_data->enable;
+
+			/* Enable and disable are both dynamic (backhaul stays up); attach or
+			   detach the MARK_DSCP(0) proc-ctx on the live default WAN rule now. */
+			if (dscpremark_enable)
+			{
+				if (IPACM_Wan::wan_up == true)
+					modify_dscpremark_route_rule(IPA_IP_v4, true);
+				else
+					IPACM_LOG(IPACM_LOG_DEBUG, "v4 wan not up, defer BE dscp-remark attach\n");
+
+				if (IPACM_Wan::wan_up_v6 == true)
+					modify_dscpremark_route_rule(IPA_IP_v6, true);
+				else
+					IPACM_LOG(IPACM_LOG_DEBUG, "v6 wan not up, defer BE dscp-remark attach\n");
+			}
+			else
+			{
+				if (IPACM_Wan::wan_up == true)
+					modify_dscpremark_route_rule(IPA_IP_v4, false);
+				if (IPACM_Wan::wan_up_v6 == true)
+					modify_dscpremark_route_rule(IPA_IP_v6, false);
+			}
+
+			/* Per-client uplink rules sit at higher priority than the default rule,
+			   so give every currently-attached WAN client the same treatment. */
+			for (int clnt = 0; clnt < num_wan_client; clnt++)
+			{
+				if (IPACM_Wan::wan_up == true)
+					modify_dscpremark_wan_client_route_rule(clnt, IPA_IP_v4, dscpremark_enable);
+				if (IPACM_Wan::wan_up_v6 == true)
+					modify_dscpremark_wan_client_route_rule(clnt, IPA_IP_v6, dscpremark_enable);
+			}
 		}
 		break;
 	case IPA_QOS_RULE_DEL_EVENT:
@@ -5755,6 +5811,15 @@ int IPACM_Wan::handle_route_add_evt(ipa_ip_type iptype)
 	{
 		free(rt_rule);
 	}
+
+	/* If BE DSCP-remark was enabled via CLI before this iface came up (or on a
+	   WAN bounce), attach the MARK_DSCP(0) proc-ctx to the default WAN rule that
+	   was just installed above. */
+	if (dscpremark_enable)
+	{
+		modify_dscpremark_route_rule(iptype, true);
+	}
+
 	return IPACM_SUCCESS;
 }
 
@@ -6506,6 +6571,53 @@ int IPACM_Wan::config_dft_firewall_rules(ipa_ip_type iptype)
 				{
 					pppoe_route_rule_hdl_v6 = m_pFilteringTable->rules[0].flt_rule_hdl;
 				}
+			}
+		}
+
+		if (dft_wan_fl_hdl[1] != 0 && nonhash_guard_flt_rule_hdl == 0)
+		{
+			/* Non-hash guard rule: IPA HW appears to also evaluate the non-hash
+			 * filter table even when the hash table already matched, so a v6
+			 * WAN pipe with no non-hash rules present can fall through to a
+			 * slower path. This rule matches dst_port==0xFFFF (never hit by
+			 * real traffic) and exists purely to occupy that non-hash slot,
+			 * right below the default-route hash rule. */
+			struct ipa_ioc_add_flt_rule_after *m_pNonHashGuardTableAfter;
+			int guard_len = sizeof(struct ipa_ioc_add_flt_rule_after) + 1 * sizeof(struct ipa_flt_rule_add);
+			m_pNonHashGuardTableAfter = (struct ipa_ioc_add_flt_rule_after *)calloc(1, guard_len);
+			if (m_pNonHashGuardTableAfter != NULL)
+			{
+				m_pNonHashGuardTableAfter->commit = 1;
+				m_pNonHashGuardTableAfter->ep = rx_prop->rx[0].src_pipe;
+				m_pNonHashGuardTableAfter->ip = IPA_IP_v6;
+				m_pNonHashGuardTableAfter->num_rules = (uint8_t)1;
+				m_pNonHashGuardTableAfter->add_after_hdl = dft_wan_fl_hdl[1]; /* right after default-route hash rule */
+
+				memset(&flt_rule_entry, 0, sizeof(struct ipa_flt_rule_add));
+				flt_rule_entry.at_rear = false;
+				flt_rule_entry.flt_rule_hdl = -1;
+				flt_rule_entry.status = -1;
+				flt_rule_entry.rule.retain_hdr = 1;
+				flt_rule_entry.rule.eq_attrib_type = 0;
+				flt_rule_entry.rule.action = IPA_PASS_TO_EXCEPTION;
+				flt_rule_entry.rule.hashable = false; /* non-hash guard rule */
+				memcpy(&flt_rule_entry.rule.attrib, &rx_prop->rx[0].attrib, sizeof(struct ipa_rule_attrib));
+				flt_rule_entry.rule.attrib.attrib_mask |= IPA_FLT_DST_PORT;
+				flt_rule_entry.rule.attrib.dst_port = 0xFFFF;
+
+				memcpy(&(m_pNonHashGuardTableAfter->rules[0]), &flt_rule_entry, sizeof(struct ipa_flt_rule_add));
+				if (false == m_filtering.AddFilteringRuleAfter(m_pNonHashGuardTableAfter))
+				{
+					IPACM_LOG(IPACM_LOG_ERR, "failed to add non-hash guard rule\n");
+				}
+				else
+				{
+					nonhash_guard_flt_rule_hdl = m_pNonHashGuardTableAfter->rules[0].flt_rule_hdl;
+					IPACM_Iface::ipacmcfg->increaseFltRuleCount(rx_prop->rx[0].src_pipe, IPA_IP_v6, 1);
+					IPACM_LOG(IPACM_LOG_DEBUG, "non-hash guard rule hdl=0x%x, status=0x%x\n",
+						m_pNonHashGuardTableAfter->rules[0].flt_rule_hdl, m_pNonHashGuardTableAfter->rules[0].status);
+				}
+				free(m_pNonHashGuardTableAfter);
 			}
 		}
 	}
@@ -8030,6 +8142,17 @@ int IPACM_Wan::del_dft_firewall_rules(ipa_ip_type iptype, bool wan_up_vlan)
 		}
 		IPACM_Iface::ipacmcfg->decreaseFltRuleCount(rx_prop->rx[0].src_pipe, IPA_IP_v6, 1);
 
+		if (nonhash_guard_flt_rule_hdl != 0)
+		{
+			if (m_filtering.DeleteFilteringHdls(&nonhash_guard_flt_rule_hdl, IPA_IP_v6, 1) == false)
+			{
+				IPACM_LOG(IPACM_LOG_ERR, "Error deleting non-hash guard filtering rule.\n");
+				return IPACM_FAILURE;
+			}
+			nonhash_guard_flt_rule_hdl = 0;
+			IPACM_Iface::ipacmcfg->decreaseFltRuleCount(rx_prop->rx[0].src_pipe, IPA_IP_v6, 1);
+		}
+
 		if (m_filtering.DeleteFilteringHdls(&dft_wan_fl_hdl[2], IPA_IP_v6, 1) == false)
 		{
 			IPACM_LOG(IPACM_LOG_ERR, "Error Deleting Filtering rules, aborting...\n");
@@ -8134,6 +8257,10 @@ int IPACM_Wan::handle_route_del_evt(ipa_ip_type iptype, bool wan_up_vlan)
 				}
 			}
 		}
+
+		/* Leak-safety net: the default WAN rules (which may reference a BE
+		   dscp-remark proc-ctx) are now deleted, so release any held proc-ctx. */
+		delete_dscpremark_proc_ctx(iptype);
 
 		/* Delete the default wan route*/
 		if (iptype == IPA_IP_v6)
@@ -12003,6 +12130,13 @@ int IPACM_Wan::handle_wan_client_route_rule(uint8_t *mac_addr, ipa_ip_type iptyp
 		{
 			get_client_memptr(wan_client, wan_index)->route_rule_set_v6 = get_client_memptr(wan_client, wan_index)->ipv6_set;
 		}
+
+		/* BE dscp-remark: if the feature is enabled, this freshly-installed client
+		   rule (higher priority than the default rule) must also remark to DSCP 0 */
+		if (dscpremark_enable)
+		{
+			modify_dscpremark_wan_client_route_rule(wan_index, iptype, true);
+		}
 	}
 
 	return IPACM_SUCCESS;
@@ -13710,6 +13844,595 @@ bool IPACM_Wan::has_ul_qos_capable_pipe(void)
 	}
 
 	return false;
+}
+
+/*
+ * Enable/disable BE-pipe uplink DSCP-remark-to-0 by modifying the EXISTING
+ * default WAN route rule (wan_route_rule_v4_hdl/_v6[tx_index]) in place rather
+ * than installing a separate rule. QoS-independent (not gated on
+ * ipacm_qos_enable). Ethernet/STA backhaul only. The BE pipe is the tx property
+ * whose tc_bmap == 0 (QoS pipes have tc_bmap != 0).
+ *
+ * attach == true  : build an IPA_HDR_PROC_MARK_DSCP proc-ctx (dscp_val = 0) and
+ *                   point the rule's hdr_proc_ctx_hdl at it (clearing hdr_hdl).
+ * attach == false : revert the rule back to the plain STA header handle and
+ *                   delete the previously-attached proc-ctx.
+ *
+ * Both enable and disable are dynamic (backhaul stays up); cleanup does not rely
+ * on a WAN bounce.
+ */
+int IPACM_Wan::modify_dscpremark_route_rule(ipa_ip_type iptype, bool attach)
+{
+	struct ipa_ioc_mdfy_rt_rule *rt_rule = NULL;
+	struct ipa_rt_rule_mdfy *rt_rule_entry;
+	struct ipa_ioc_add_hdr_proc_ctx *hdr_proc_ctx_table = NULL;
+	struct ipa_hdr_proc_ctx_add *hdr_proc_ctx = NULL;
+	uint32_t tx_index;
+	uint32_t hdr_hdl_sta;
+	uint32_t *rule_hdl;
+	uint32_t *hpc_hdl;
+	int size;
+
+	if (tx_prop == NULL || iface_query == NULL)
+	{
+		IPACM_LOG(IPACM_LOG_ERR, "No tx properties registered for iface %s\n", dev_name);
+		return IPACM_SUCCESS;
+	}
+
+	/* Feature targets Ethernet/STA backhaul only */
+	if (m_is_sta_mode == Q6_WAN)
+	{
+		IPACM_LOG(IPACM_LOG_DEBUG, "BE dscp-remark not applicable in Q6_WAN mode\n");
+		return IPACM_SUCCESS;
+	}
+
+	hdr_hdl_sta = (iptype == IPA_IP_v4) ? hdr_hdl_sta_v4 : hdr_hdl_sta_v6;
+	if (hdr_hdl_sta == 0)
+	{
+		IPACM_LOG(IPACM_LOG_ERR, "STA header handle for ip-type %d not ready, skip BE dscp-remark\n", iptype);
+		return IPACM_FAILURE;
+	}
+
+	rule_hdl = (iptype == IPA_IP_v4) ? wan_route_rule_v4_hdl : wan_route_rule_v6_hdl;
+	hpc_hdl  = (iptype == IPA_IP_v4) ? dscpremark_hpc_hdl_v4 : dscpremark_hpc_hdl_v6;
+	if (rule_hdl == NULL || hpc_hdl == NULL)
+	{
+		return IPACM_SUCCESS;
+	}
+
+	for (tx_index = 0; tx_index < iface_query->num_tx_props; tx_index++)
+	{
+		if (iptype != tx_prop->tx[tx_index].ip)
+		{
+			IPACM_LOG(IPACM_LOG_DEBUG, "Tx:%d, ip-type: %d conflict ip-type: %d skip\n",
+				tx_index, tx_prop->tx[tx_index].ip, iptype);
+			continue;
+		}
+
+		/* Only the BE pipe (tc_bmap == 0); QoS pipes have no default rule here */
+		if (tx_prop->tx[tx_index].tc_bmap != 0)
+		{
+			IPACM_LOG(IPACM_LOG_DEBUG, "Tx:%d is a qos pipe (tc 0x%x), skip BE dscp-remark\n",
+				tx_index, tx_prop->tx[tx_index].tc_bmap);
+			continue;
+		}
+
+		/* Need an existing default WAN route rule to modify */
+		if (rule_hdl[tx_index] == 0)
+		{
+			IPACM_LOG(IPACM_LOG_DEBUG, "Tx:%d no default WAN rule yet, skip BE dscp-remark\n", tx_index);
+			continue;
+		}
+
+		if (attach)
+		{
+			/* Idempotent: already attached for this pipe? */
+			if (hpc_hdl[tx_index] != 0)
+			{
+				IPACM_LOG(IPACM_LOG_DEBUG, "Tx:%d BE dscp-remark already attached\n", tx_index);
+				continue;
+			}
+
+			/* Build the DSCP-remark-to-0 header processing context */
+			size = sizeof(ipa_ioc_add_hdr_proc_ctx) + sizeof(ipa_hdr_proc_ctx_add);
+			hdr_proc_ctx_table = (ipa_ioc_add_hdr_proc_ctx *)malloc(size);
+			if (hdr_proc_ctx_table == NULL)
+			{
+				IPACM_LOG(IPACM_LOG_ERR, "Failed to allocate memory for hdr_proc_ctx.\n");
+				return IPACM_FAILURE;
+			}
+			memset(hdr_proc_ctx_table, 0, size);
+			hdr_proc_ctx_table->commit = 1;
+			hdr_proc_ctx_table->num_proc_ctxs = 1;
+			hdr_proc_ctx = &hdr_proc_ctx_table->proc_ctx[0];
+			hdr_proc_ctx->type = IPA_HDR_PROC_MARK_DSCP;
+			hdr_proc_ctx->pdn_dscp_params.valid = 1;
+			hdr_proc_ctx->pdn_dscp_params.dscp_val = 0;
+			hdr_proc_ctx->hdr_hdl = hdr_hdl_sta;
+
+			if (m_header.AddHeaderProcCtx(hdr_proc_ctx_table) == false ||
+				hdr_proc_ctx_table->proc_ctx[0].status != 0)
+			{
+				IPACM_LOG(IPACM_LOG_ERR, "ioctl IPA_IOC_ADD_HDR_PROC_CTX for BE dscp-remark failed: %d\n",
+					hdr_proc_ctx_table->proc_ctx[0].status);
+				free(hdr_proc_ctx_table);
+				return IPACM_FAILURE;
+			}
+			hpc_hdl[tx_index] = hdr_proc_ctx_table->proc_ctx[0].proc_ctx_hdl;
+			free(hdr_proc_ctx_table);
+			hdr_proc_ctx_table = NULL;
+		}
+		else
+		{
+			/* Idempotent: nothing attached for this pipe? */
+			if (hpc_hdl[tx_index] == 0)
+			{
+				IPACM_LOG(IPACM_LOG_DEBUG, "Tx:%d BE dscp-remark not attached\n", tx_index);
+				continue;
+			}
+		}
+
+		/* Modify the existing default WAN route rule in place */
+		rt_rule = (struct ipa_ioc_mdfy_rt_rule *)
+			calloc(1, sizeof(struct ipa_ioc_mdfy_rt_rule) +
+				sizeof(struct ipa_rt_rule_mdfy));
+		if (rt_rule == NULL)
+		{
+			IPACM_LOG(IPACM_LOG_ERR, "Unable to allocate memory for modify rt rule\n");
+			if (attach)
+			{
+				m_header.DeleteHeaderProcCtx(hpc_hdl[tx_index]);
+				hpc_hdl[tx_index] = 0;
+			}
+			return IPACM_FAILURE;
+		}
+
+		rt_rule->commit = 1;
+		rt_rule->num_rules = 1;
+		rt_rule->ip = iptype;
+		rt_rule_entry = &rt_rule->rules[0];
+		rt_rule_entry->rt_rule_hdl = rule_hdl[tx_index];
+
+		rt_rule_entry->rule.dst = tx_prop->tx[tx_index].dst_pipe;
+		memcpy(&rt_rule_entry->rule.attrib,
+			&tx_prop->tx[tx_index].attrib,
+			sizeof(rt_rule_entry->rule.attrib));
+		rt_rule_entry->rule.attrib.attrib_mask |= IPA_FLT_DST_ADDR;
+		if (iptype == IPA_IP_v4)
+		{
+			rt_rule_entry->rule.attrib.u.v4.dst_addr = 0;
+			rt_rule_entry->rule.attrib.u.v4.dst_addr_mask = 0;
+		}
+		else
+		{
+			memset(rt_rule_entry->rule.attrib.u.v6.dst_addr, 0,
+				sizeof(rt_rule_entry->rule.attrib.u.v6.dst_addr));
+			memset(rt_rule_entry->rule.attrib.u.v6.dst_addr_mask, 0,
+				sizeof(rt_rule_entry->rule.attrib.u.v6.dst_addr_mask));
+		}
+
+		if (attach)
+		{
+			/* DSCP-remark path uses the proc-ctx; header handle lives inside it */
+			rt_rule_entry->rule.hdr_hdl = 0;
+			rt_rule_entry->rule.hdr_proc_ctx_hdl = hpc_hdl[tx_index];
+			rt_rule_entry->rule.hashable = false;
+		}
+		else
+		{
+			/* Revert to the plain STA header handle */
+			rt_rule_entry->rule.hdr_hdl = hdr_hdl_sta;
+			rt_rule_entry->rule.hdr_proc_ctx_hdl = 0;
+#ifdef FEATURE_IPA_V3
+			rt_rule_entry->rule.hashable = true;
+#endif
+		}
+
+		if (false == m_routing.ModifyRoutingRule(rt_rule))
+		{
+			IPACM_LOG(IPACM_LOG_ERR, "BE dscp-remark routing rule modify failed!\n");
+			free(rt_rule);
+			if (attach)
+			{
+				m_header.DeleteHeaderProcCtx(hpc_hdl[tx_index]);
+				hpc_hdl[tx_index] = 0;
+			}
+			return IPACM_FAILURE;
+		}
+		free(rt_rule);
+		rt_rule = NULL;
+
+		/* On detach, drop the proc-ctx only after the rule no longer references it */
+		if (!attach)
+		{
+			if (m_header.DeleteHeaderProcCtx(hpc_hdl[tx_index]) == false)
+			{
+				IPACM_LOG(IPACM_LOG_ERR, "Failed to delete BE dscp-remark hdr proc ctx 0x%x\n",
+					hpc_hdl[tx_index]);
+			}
+			hpc_hdl[tx_index] = 0;
+		}
+
+		IPACM_LOG(IPACM_LOG_INFO, "BE dscp-remark %s tx:%d ip-type:%d rt_hdl:0x%x hpc_hdl:0x%x\n",
+			attach ? "attached" : "detached", tx_index, iptype,
+			rule_hdl[tx_index], attach ? hpc_hdl[tx_index] : 0);
+	}
+
+	return IPACM_SUCCESS;
+}
+
+/*
+ * Leak-safety net: on WAN-down (route rule teardown), drop any BE dscp-remark
+ * proc-ctx handles still held for this ip-type. The route rules themselves are
+ * deleted by handle_route_del_evt; here we only release the proc-ctx.
+ */
+int IPACM_Wan::delete_dscpremark_proc_ctx(ipa_ip_type iptype)
+{
+	uint32_t tx_index;
+	uint32_t *hpc_hdl;
+
+	if (iface_query == NULL)
+	{
+		return IPACM_SUCCESS;
+	}
+
+	hpc_hdl = (iptype == IPA_IP_v4) ? dscpremark_hpc_hdl_v4 : dscpremark_hpc_hdl_v6;
+	if (hpc_hdl == NULL)
+	{
+		return IPACM_SUCCESS;
+	}
+
+	for (tx_index = 0; tx_index < iface_query->num_tx_props; tx_index++)
+	{
+		if (hpc_hdl[tx_index] != 0)
+		{
+			if (m_header.DeleteHeaderProcCtx(hpc_hdl[tx_index]) == false)
+			{
+				IPACM_LOG(IPACM_LOG_ERR, "Failed to delete BE dscp-remark hdr proc ctx 0x%x\n",
+					hpc_hdl[tx_index]);
+			}
+			hpc_hdl[tx_index] = 0;
+		}
+	}
+
+	return IPACM_SUCCESS;
+}
+
+/*
+ * BE dscp-remark for a specific WAN client's uplink route rule(s). The per-client
+ * rule carries a fixed dst_addr and sits at higher priority than the default WAN
+ * rule, so it must get the same MARK_DSCP(0) proc-ctx treatment or client-destined
+ * uplink traffic escapes the remark. Unlike the default-rule helper, the proc-ctx
+ * is built on the client's OWN header handle (hdr_hdl_v4 / hdr_hdl_v6).
+ *   attach == true  : point the rule at a MARK_DSCP(0) proc-ctx
+ *   attach == false : revert the rule to its plain client header handle
+ */
+int IPACM_Wan::modify_dscpremark_wan_client_route_rule(int wan_index, ipa_ip_type iptype, bool attach)
+{
+	struct ipa_ioc_mdfy_rt_rule *rt_rule = NULL;
+	struct ipa_rt_rule_mdfy *rt_rule_entry;
+	struct ipa_ioc_add_hdr_proc_ctx *hdr_proc_ctx_table = NULL;
+	struct ipa_hdr_proc_ctx_add *hdr_proc_ctx = NULL;
+	uint32_t tx_index;
+	int size;
+
+	if (tx_prop == NULL || iface_query == NULL)
+	{
+		IPACM_LOG(IPACM_LOG_ERR, "No tx properties registered for iface %s\n", dev_name);
+		return IPACM_SUCCESS;
+	}
+
+	/* Feature targets Ethernet/STA backhaul only */
+	if (m_is_sta_mode == Q6_WAN)
+	{
+		IPACM_LOG(IPACM_LOG_DEBUG, "BE dscp-remark not applicable in Q6_WAN mode\n");
+		return IPACM_SUCCESS;
+	}
+
+	if (wan_index < 0 || wan_index >= num_wan_client)
+	{
+		return IPACM_SUCCESS;
+	}
+
+	if (iptype == IPA_IP_v4)
+	{
+		uint32_t client_hdr_hdl = get_client_memptr(wan_client, wan_index)->hdr_hdl_v4;
+
+		if (get_client_memptr(wan_client, wan_index)->route_rule_set_v4 == false)
+		{
+			IPACM_LOG(IPACM_LOG_DEBUG, "client %d v4 route rule not set, skip BE dscp-remark\n", wan_index);
+			return IPACM_SUCCESS;
+		}
+		if (client_hdr_hdl == 0)
+		{
+			IPACM_LOG(IPACM_LOG_ERR, "client %d v4 header handle not ready, skip BE dscp-remark\n", wan_index);
+			return IPACM_FAILURE;
+		}
+
+		for (tx_index = 0; tx_index < iface_query->num_tx_props; tx_index++)
+		{
+			uint32_t *hpc_hdl;
+			uint32_t rule_hdl;
+
+			if (tx_prop->tx[tx_index].ip != IPA_IP_v4)
+				continue;
+			/* Only the BE pipe (tc_bmap == 0); qos pipes have no catch-all client rule */
+			if (tx_prop->tx[tx_index].tc_bmap != 0)
+				continue;
+
+			rule_hdl = get_client_memptr(wan_client, wan_index)->wan_rt_hdl[tx_index].wan_rt_rule_hdl_v4;
+			hpc_hdl = &get_client_memptr(wan_client, wan_index)->wan_rt_hdl[tx_index].dscpremark_hpc_hdl_v4;
+			if (rule_hdl == 0)
+				continue;
+
+			if (attach)
+			{
+				if (*hpc_hdl != 0)
+					continue; /* already attached */
+
+				size = sizeof(ipa_ioc_add_hdr_proc_ctx) + sizeof(ipa_hdr_proc_ctx_add);
+				hdr_proc_ctx_table = (ipa_ioc_add_hdr_proc_ctx *)malloc(size);
+				if (hdr_proc_ctx_table == NULL)
+				{
+					IPACM_LOG(IPACM_LOG_ERR, "Failed to allocate memory for hdr_proc_ctx.\n");
+					return IPACM_FAILURE;
+				}
+				memset(hdr_proc_ctx_table, 0, size);
+				hdr_proc_ctx_table->commit = 1;
+				hdr_proc_ctx_table->num_proc_ctxs = 1;
+				hdr_proc_ctx = &hdr_proc_ctx_table->proc_ctx[0];
+				hdr_proc_ctx->type = IPA_HDR_PROC_MARK_DSCP;
+				hdr_proc_ctx->pdn_dscp_params.valid = 1;
+				hdr_proc_ctx->pdn_dscp_params.dscp_val = 0;
+				hdr_proc_ctx->hdr_hdl = client_hdr_hdl;
+
+				if (m_header.AddHeaderProcCtx(hdr_proc_ctx_table) == false ||
+					hdr_proc_ctx_table->proc_ctx[0].status != 0)
+				{
+					IPACM_LOG(IPACM_LOG_ERR, "ioctl IPA_IOC_ADD_HDR_PROC_CTX for client BE dscp-remark failed: %d\n",
+						hdr_proc_ctx_table->proc_ctx[0].status);
+					free(hdr_proc_ctx_table);
+					return IPACM_FAILURE;
+				}
+				*hpc_hdl = hdr_proc_ctx_table->proc_ctx[0].proc_ctx_hdl;
+				free(hdr_proc_ctx_table);
+				hdr_proc_ctx_table = NULL;
+			}
+			else
+			{
+				if (*hpc_hdl == 0)
+					continue; /* nothing attached */
+			}
+
+			rt_rule = (struct ipa_ioc_mdfy_rt_rule *)
+				calloc(1, sizeof(struct ipa_ioc_mdfy_rt_rule) +
+					sizeof(struct ipa_rt_rule_mdfy));
+			if (rt_rule == NULL)
+			{
+				IPACM_LOG(IPACM_LOG_ERR, "Unable to allocate memory for modify rt rule\n");
+				if (attach)
+				{
+					m_header.DeleteHeaderProcCtx(*hpc_hdl);
+					*hpc_hdl = 0;
+				}
+				return IPACM_FAILURE;
+			}
+
+			rt_rule->commit = 1;
+			rt_rule->num_rules = 1;
+			rt_rule->ip = iptype;
+			rt_rule_entry = &rt_rule->rules[0];
+			rt_rule_entry->rt_rule_hdl = rule_hdl;
+
+			if (IPACM_Iface::ipacmcfg->isMCC_Mode == true)
+				rt_rule_entry->rule.dst = tx_prop->tx[tx_index].alt_dst_pipe;
+			else
+				rt_rule_entry->rule.dst = tx_prop->tx[tx_index].dst_pipe;
+			memcpy(&rt_rule_entry->rule.attrib,
+				&tx_prop->tx[tx_index].attrib,
+				sizeof(rt_rule_entry->rule.attrib));
+			rt_rule_entry->rule.attrib.attrib_mask |= IPA_FLT_DST_ADDR;
+			rt_rule_entry->rule.attrib.u.v4.dst_addr = get_client_memptr(wan_client, wan_index)->v4_addr;
+			rt_rule_entry->rule.attrib.u.v4.dst_addr_mask = 0xFFFFFFFF;
+
+			if (attach)
+			{
+				rt_rule_entry->rule.hdr_hdl = 0;
+				rt_rule_entry->rule.hdr_proc_ctx_hdl = *hpc_hdl;
+				rt_rule_entry->rule.hashable = false;
+			}
+			else
+			{
+				rt_rule_entry->rule.hdr_hdl = client_hdr_hdl;
+				rt_rule_entry->rule.hdr_proc_ctx_hdl = 0;
+#ifdef FEATURE_IPA_V3
+				rt_rule_entry->rule.hashable = true;
+#endif
+			}
+
+			if (false == m_routing.ModifyRoutingRule(rt_rule))
+			{
+				IPACM_LOG(IPACM_LOG_ERR, "client BE dscp-remark routing rule modify failed!\n");
+				free(rt_rule);
+				if (attach)
+				{
+					m_header.DeleteHeaderProcCtx(*hpc_hdl);
+					*hpc_hdl = 0;
+				}
+				return IPACM_FAILURE;
+			}
+			free(rt_rule);
+			rt_rule = NULL;
+
+			if (!attach)
+			{
+				if (m_header.DeleteHeaderProcCtx(*hpc_hdl) == false)
+				{
+					IPACM_LOG(IPACM_LOG_ERR, "Failed to delete client BE dscp-remark hdr proc ctx 0x%x\n",
+						*hpc_hdl);
+				}
+				*hpc_hdl = 0;
+			}
+
+			IPACM_LOG(IPACM_LOG_INFO, "client BE dscp-remark %s clnt:%d tx:%d ip-type:%d rt_hdl:0x%x\n",
+				attach ? "attached" : "detached", wan_index, tx_index, iptype, rule_hdl);
+		}
+	}
+	else /* IPA_IP_v6 */
+	{
+		uint32_t client_hdr_hdl = get_client_memptr(wan_client, wan_index)->hdr_hdl_v6;
+
+		if (get_client_memptr(wan_client, wan_index)->route_rule_set_v6 == 0)
+		{
+			IPACM_LOG(IPACM_LOG_DEBUG, "client %d v6 route rule not set, skip BE dscp-remark\n", wan_index);
+			return IPACM_SUCCESS;
+		}
+		if (client_hdr_hdl == 0)
+		{
+			IPACM_LOG(IPACM_LOG_ERR, "client %d v6 header handle not ready, skip BE dscp-remark\n", wan_index);
+			return IPACM_FAILURE;
+		}
+
+		for (auto it = rt_hdl_v6_list[wan_index].begin(); it != rt_hdl_v6_list[wan_index].end(); ++it)
+		{
+			if (it->second.route_rule_set_v6 != true)
+				continue;
+
+			for (tx_index = 0; tx_index < iface_query->num_tx_props; tx_index++)
+			{
+				uint32_t *hpc_hdl;
+				uint32_t rule_hdl;
+
+				if (tx_prop->tx[tx_index].ip != IPA_IP_v6)
+					continue;
+
+				/* Only the uplink rule (LAN v6 table, real header); leave the
+				   WAN-table exception rule (rt_rule_hdl_v6_wan, hdr=0) untouched */
+				rule_hdl = it->second.hdl_v6[tx_index].rt_rule_hdl_v6;
+				hpc_hdl = &it->second.hdl_v6[tx_index].dscpremark_hpc_hdl_v6;
+				if (rule_hdl == 0)
+					continue;
+
+				if (attach)
+				{
+					if (*hpc_hdl != 0)
+						continue; /* already attached */
+
+					size = sizeof(ipa_ioc_add_hdr_proc_ctx) + sizeof(ipa_hdr_proc_ctx_add);
+					hdr_proc_ctx_table = (ipa_ioc_add_hdr_proc_ctx *)malloc(size);
+					if (hdr_proc_ctx_table == NULL)
+					{
+						IPACM_LOG(IPACM_LOG_ERR, "Failed to allocate memory for hdr_proc_ctx.\n");
+						return IPACM_FAILURE;
+					}
+					memset(hdr_proc_ctx_table, 0, size);
+					hdr_proc_ctx_table->commit = 1;
+					hdr_proc_ctx_table->num_proc_ctxs = 1;
+					hdr_proc_ctx = &hdr_proc_ctx_table->proc_ctx[0];
+					hdr_proc_ctx->type = IPA_HDR_PROC_MARK_DSCP;
+					hdr_proc_ctx->pdn_dscp_params.valid = 1;
+					hdr_proc_ctx->pdn_dscp_params.dscp_val = 0;
+					hdr_proc_ctx->hdr_hdl = client_hdr_hdl;
+
+					if (m_header.AddHeaderProcCtx(hdr_proc_ctx_table) == false ||
+						hdr_proc_ctx_table->proc_ctx[0].status != 0)
+					{
+						IPACM_LOG(IPACM_LOG_ERR, "ioctl IPA_IOC_ADD_HDR_PROC_CTX for client BE dscp-remark failed: %d\n",
+							hdr_proc_ctx_table->proc_ctx[0].status);
+						free(hdr_proc_ctx_table);
+						return IPACM_FAILURE;
+					}
+					*hpc_hdl = hdr_proc_ctx_table->proc_ctx[0].proc_ctx_hdl;
+					free(hdr_proc_ctx_table);
+					hdr_proc_ctx_table = NULL;
+				}
+				else
+				{
+					if (*hpc_hdl == 0)
+						continue; /* nothing attached */
+				}
+
+				rt_rule = (struct ipa_ioc_mdfy_rt_rule *)
+					calloc(1, sizeof(struct ipa_ioc_mdfy_rt_rule) +
+						sizeof(struct ipa_rt_rule_mdfy));
+				if (rt_rule == NULL)
+				{
+					IPACM_LOG(IPACM_LOG_ERR, "Unable to allocate memory for modify rt rule\n");
+					if (attach)
+					{
+						m_header.DeleteHeaderProcCtx(*hpc_hdl);
+						*hpc_hdl = 0;
+					}
+					return IPACM_FAILURE;
+				}
+
+				rt_rule->commit = 1;
+				rt_rule->num_rules = 1;
+				rt_rule->ip = iptype;
+				rt_rule_entry = &rt_rule->rules[0];
+				rt_rule_entry->rt_rule_hdl = rule_hdl;
+
+				if (IPACM_Iface::ipacmcfg->isMCC_Mode == true)
+					rt_rule_entry->rule.dst = tx_prop->tx[tx_index].alt_dst_pipe;
+				else
+					rt_rule_entry->rule.dst = tx_prop->tx[tx_index].dst_pipe;
+				memset(&rt_rule_entry->rule.attrib, 0, sizeof(rt_rule_entry->rule.attrib));
+				rt_rule_entry->rule.attrib.attrib_mask |= IPA_FLT_DST_ADDR;
+				rt_rule_entry->rule.attrib.u.v6.dst_addr[0] = it->first[0];
+				rt_rule_entry->rule.attrib.u.v6.dst_addr[1] = it->first[1];
+				rt_rule_entry->rule.attrib.u.v6.dst_addr[2] = it->first[2];
+				rt_rule_entry->rule.attrib.u.v6.dst_addr[3] = it->first[3];
+				rt_rule_entry->rule.attrib.u.v6.dst_addr_mask[0] = 0xFFFFFFFF;
+				rt_rule_entry->rule.attrib.u.v6.dst_addr_mask[1] = 0xFFFFFFFF;
+				rt_rule_entry->rule.attrib.u.v6.dst_addr_mask[2] = 0xFFFFFFFF;
+				rt_rule_entry->rule.attrib.u.v6.dst_addr_mask[3] = 0xFFFFFFFF;
+
+				if (attach)
+				{
+					rt_rule_entry->rule.hdr_hdl = 0;
+					rt_rule_entry->rule.hdr_proc_ctx_hdl = *hpc_hdl;
+					rt_rule_entry->rule.hashable = false;
+				}
+				else
+				{
+					rt_rule_entry->rule.hdr_hdl = client_hdr_hdl;
+					rt_rule_entry->rule.hdr_proc_ctx_hdl = 0;
+#ifdef FEATURE_IPA_V3
+					rt_rule_entry->rule.hashable = true;
+#endif
+				}
+
+				if (false == m_routing.ModifyRoutingRule(rt_rule))
+				{
+					IPACM_LOG(IPACM_LOG_ERR, "client BE dscp-remark routing rule modify failed!\n");
+					free(rt_rule);
+					if (attach)
+					{
+						m_header.DeleteHeaderProcCtx(*hpc_hdl);
+						*hpc_hdl = 0;
+					}
+					return IPACM_FAILURE;
+				}
+				free(rt_rule);
+				rt_rule = NULL;
+
+				if (!attach)
+				{
+					if (m_header.DeleteHeaderProcCtx(*hpc_hdl) == false)
+					{
+						IPACM_LOG(IPACM_LOG_ERR, "Failed to delete client BE dscp-remark hdr proc ctx 0x%x\n",
+							*hpc_hdl);
+					}
+					*hpc_hdl = 0;
+				}
+
+				IPACM_LOG(IPACM_LOG_INFO, "client BE dscp-remark %s clnt:%d tx:%d ip-type:%d rt_hdl:0x%x\n",
+					attach ? "attached" : "detached", wan_index, tx_index, iptype, rule_hdl);
+			} /* tx loop */
+		} /* v6 addr map loop */
+	}
+
+	return IPACM_SUCCESS;
 }
 
 int IPACM_Wan::handle_ul_qos_route_rule(ipa_ip_type iptype,

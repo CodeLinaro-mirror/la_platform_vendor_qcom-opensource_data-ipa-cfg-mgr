@@ -213,7 +213,11 @@ int IPACM_ConntrackClient::IPA_Conntrack_Filters_Ignore_Bridge_Addrs
 		close(fd);
 		return -1;
 	}
+#ifdef FEATURE_ANONYMIZE_IP_ADDR
+	IPACMDBG("Interface (%s) address x\n", ifr.ifr_name);
+#else
 	IPACMDBG("Interface (%s) address %s\n", ifr.ifr_name, inet_ntoa(((struct sockaddr_in *)&ifr.ifr_addr)->sin_addr));
+#endif /* FEATURE_ANONYMIZE_IP_ADDR */
 	ipv4_addr = ntohl(((struct sockaddr_in *)&ifr.ifr_addr)->sin_addr.s_addr);
 	close(fd);
 

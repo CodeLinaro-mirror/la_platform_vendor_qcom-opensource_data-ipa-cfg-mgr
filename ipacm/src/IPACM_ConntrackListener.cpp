@@ -1805,9 +1805,13 @@ void IPACM_ConntrackListener::TriggerWANDown(uint32_t wan_addr)
 #else
 	IPACMDBG_H("Deleting ipv4 nat table with");
 #endif
+#ifdef FEATURE_ANONYMIZE_IP_ADDR
+	IPACMDBG_H(" public ip address: x\n");
+#else
 	IPACMDBG_H(" public ip address(0x%x): %d.%d.%d.%d\n", wan_addr,
 		((wan_addr >> 24) & 0xFF), ((wan_addr >> 16) & 0xFF),
 		((wan_addr >> 8) & 0xFF), (wan_addr & 0xFF));
+#endif /* FEATURE_ANONYMIZE_IP_ADDR */
 
 #ifdef FEATURE_VLAN_MPDN
 	if(IPACM_Iface::ipacmcfg->ipacm_mpdn_enable)

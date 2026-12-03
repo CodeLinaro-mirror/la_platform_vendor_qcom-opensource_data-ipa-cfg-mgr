@@ -489,15 +489,24 @@ void IPACM_Iface::iface_addr_query
 				{
 					struct sockaddr_in *s4 = (struct sockaddr_in *)ifa->ifa_addr;
 					struct sockaddr_in *net_mask = (struct sockaddr_in *)ifa->ifa_netmask;
+#ifdef FEATURE_ANONYMIZE_IP_ADDR
+					IPACMDBG_H("ipv4 address x\n");
+#else
 					IPACMDBG_H("ipv4 address %s\n",inet_ntoa(s4->sin_addr));
+#endif /* FEATURE_ANONYMIZE_IP_ADDR */
 					iface_ipv4 = s4->sin_addr;
 
 					if (curr_ip4_addr != NULL && (post_new_addr_event == false))
 					{
 						if(ntohl(iface_ipv4.s_addr) != (*curr_ip4_addr))
 						{
+#ifdef FEATURE_ANONYMIZE_IP_ADDR
+							IPACMDBG_H("current_ip4_addr: x\n");
+							IPACMDBG_H("iface ip4 address: x\n");
+#else
 							IPACMDBG_H("current_ip4_addr: (0x%x)\n", (*curr_ip4_addr));
 							IPACMDBG_H("iface ip4 address: (0x%x)\n", ntohl(iface_ipv4.s_addr));
+#endif /* FEATURE_ANONYMIZE_IP_ADDR */
 
 							*curr_ip4_addr = ntohl(iface_ipv4.s_addr);
 							freeifaddrs(myaddrs);

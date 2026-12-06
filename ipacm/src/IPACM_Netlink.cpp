@@ -924,17 +924,8 @@ static int ipa_nl_decode_nlmsg
 									dev_name,
 									msg_ptr->nl_link_info.metainfo.ifi_index,
 									msg_ptr->nl_link_info.master_interface_index);
-							data_all = (ipacm_event_data_all *)calloc(1, sizeof(*data_all));
-							if(!data_all) {
-								IPACM_LOG(IPACM_LOG_ERR, "malloc failed\n");
-								ret_val = -ENOMEM;
-								goto fail;
-							}
-							data_all->if_index = msg_ptr->nl_link_info.metainfo.ifi_index;
-							data_all->master_if_index = msg_ptr->nl_link_info.master_interface_index;
-							bridge_evt_data.evt_data = data_all;
-							bridge_evt_data.event = IPA_WLAN_BRIDGE_UPDATE_EVENT;
-							IPACM_EvtDispatcher::PostEvt(&bridge_evt_data);
+							IPACM_Bridge::wlan_pending_bridge(msg_ptr->nl_link_info.metainfo.ifi_index,
+								msg_ptr->nl_link_info.master_interface_index, dev_name);
 						}
 
 						if (msg_ptr->nl_link_info.link_type == IPA_LINK_TYPE_VLAN) {
@@ -1461,7 +1452,7 @@ static int ipa_nl_decode_nlmsg
 
 							if(msg_ptr->nl_route_info.metainfo.rtm_table == RT_TABLE_COMPAT &&
 									msg_ptr->nl_route_info.attr_info.param_mask & IPA_RTA_PARAM_GATEWAY &&
-									strstr(dev_name, ETH_INTF) && IPACM_Iface::ipacmcfg->is_added_vlan_iface(dev_name))
+									is_iface_or_subiface_of(dev_name, ETH_INTF) && IPACM_Iface::ipacmcfg->is_added_vlan_iface(dev_name))
 							{
 								data_fid = (ipacm_event_data_fid *)malloc(sizeof(ipacm_event_data_fid));
 								if(data_fid == NULL)
@@ -1645,7 +1636,7 @@ static int ipa_nl_decode_nlmsg
 					}
 
 						if(msg_ptr->nl_route_info.metainfo.rtm_table == RT_TABLE_COMPAT &&
-								strstr(dev_name, ETH_INTF) && IPACM_Iface::ipacmcfg->is_added_vlan_iface(dev_name))
+								is_iface_or_subiface_of(dev_name, ETH_INTF) && IPACM_Iface::ipacmcfg->is_added_vlan_iface(dev_name))
 						{
 							data_fid = (ipacm_event_data_fid *)malloc(sizeof(ipacm_event_data_fid));
 							if(data_fid == NULL)
@@ -1970,18 +1961,22 @@ static int ipa_nl_decode_nlmsg
 				}
 				IPACM_LOG(IPACM_LOG_DEBUG, "RTM_NEWNEIGH received with state[%02X]\n", msg_ptr->nl_neigh_info.metainfo.ndm_state);
 
-				if((msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data[0] == 0x33) &&
-						(msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data[1] == 0x33))
+				if (IS_IPV6_MCAST_MAC(msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data))
 				{
-					IPACM_LOG(IPACM_LOG_DEBUG, "RTM_NEWNEIGH received with ipv6 brodcast mac address. So Ignoring\n");
-					goto next_msg;
+					IPACM_LOG(IPACM_LOG_DEBUG, "RTM_NEWNEIGH received with IPv6 multicast mac address. Ignoring\n");
+					return IPACM_SUCCESS;
 				}
-				if((msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data[0] == 0x01) &&
-						(msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data[1] == 0x00) &&
-						(msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data[2] == 0x5e))
+
+				if (IS_IPV4_MCAST_MAC(msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data))
 				{
-					IPACM_LOG(IPACM_LOG_DEBUG, "RTM_NEWNEIGH received with ipv4 brodcast mac address. So Ignoring\n");
-					goto next_msg;
+					IPACM_LOG(IPACM_LOG_DEBUG, "RTM_NEWNEIGH received with IPv4 multicast mac address. Ignoring\n");
+					return IPACM_SUCCESS;
+				}
+
+				if (IS_IPV6_MCAST_ADDR(msg_ptr->nl_neigh_info.attr_info.local_addr))
+				{
+					IPACM_LOG(IPACM_LOG_DEBUG, "RTM_NEWNEIGH received with multicast IPv6 addr (ff00::/8). Ignoring\n");
+					return IPACM_SUCCESS;
 				}
 
 				memset(&vlan_event, 0, sizeof(vlan_event));
@@ -2131,17 +2126,14 @@ static int ipa_nl_decode_nlmsg
 								else
 #endif
 								{
-									vlan_data = (ipacm_event_data_all *)calloc(1, sizeof(*vlan_data));
-									if(!vlan_data) {
-										IPACM_LOG(IPACM_LOG_ERR, "malloc failed\n");
-										ret_val = -ENOMEM;
-										goto fail;
+									if((msg_ptr->nl_neigh_info.master_interface_index != 0) &&
+										(idx != INVALID_IFACE) && (config->iface_table[idx].if_cat != WAN_IF) &&
+										(strncmp(dev_name, WLAN_INTF, strlen(WLAN_INTF)) == 0))
+									{
+										IPACM_LOG(IPACM_LOG_DEBUG, "Adding wlan bridge mapping\n");
+										IPACM_Bridge::wlan_pending_bridge(msg_ptr->nl_neigh_info.metainfo.ndm_ifindex,
+										msg_ptr->nl_neigh_info.master_interface_index, dev_name);
 									}
-									vlan_data->if_index = msg_ptr->nl_neigh_info.metainfo.ndm_ifindex;
-									vlan_data->master_if_index = msg_ptr->nl_neigh_info.master_interface_index;
-									bridge_evt_data.evt_data = vlan_data;
-									bridge_evt_data.event = IPA_WLAN_BRIDGE_UPDATE_EVENT;
-									IPACM_EvtDispatcher::PostEvt(&bridge_evt_data);
 								}
 							}
 						}
@@ -2189,18 +2181,21 @@ static int ipa_nl_decode_nlmsg
 					IPACM_LOG(IPACM_LOG_DEBUG, "RTM_DELNEIGH received with NULL MAC\n");
 					goto next_msg;
 				}
-				if((msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data[0] == 0x33) &&
-						(msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data[1] == 0x33))
+
+				if (IS_IPV6_MCAST_MAC(msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data))
 				{
-					IPACM_LOG(IPACM_LOG_DEBUG, "RTM_DELNEIGH received with ipv6 brodcast mac address. So Ignoring\n");
-					goto next_msg;
+					IPACM_LOG(IPACM_LOG_DEBUG, "RTM_DELNEIGH received with IPv6 multicast mac address. Ignoring\n");
+					return IPACM_SUCCESS;
 				}
-				if((msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data[0] == 0x01) &&
-						(msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data[1] == 0x00) &&
-						(msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data[2] == 0x5e))
+				if (IS_IPV4_MCAST_MAC(msg_ptr->nl_neigh_info.attr_info.lladdr_hwaddr.sa_data))
 				{
-					IPACM_LOG(IPACM_LOG_DEBUG, "RTM_DELNEIGH received with ipv4 brodcast mac address. So Ignoring\n");
-					goto next_msg;
+					IPACM_LOG(IPACM_LOG_DEBUG, "RTM_DELNEIGH received with IPv4 multicast mac address. Ignoring\n");
+					return IPACM_SUCCESS;
+				}
+				if (IS_IPV6_MCAST_ADDR(msg_ptr->nl_neigh_info.attr_info.local_addr))
+				{
+					IPACM_LOG(IPACM_LOG_DEBUG, "RTM_DELNEIGH received with multicast IPv6 addr (ff00::/8). Ignoring\n");
+					return IPACM_SUCCESS;
 				}
 
 				/* insert to command queue */
@@ -2971,7 +2966,7 @@ int ipa_nl_send_getroute(ipa_ip_type ip_type, char * iface_name)
 
 					if(nl_route_info_get_route.metainfo.rtm_table == RT_TABLE_COMPAT &&
 						nl_route_info_get_route.attr_info.param_mask & IPA_RTA_PARAM_GATEWAY &&
-						strstr(dev_name, ETH_INTF) && IPACM_Iface::ipacmcfg->is_added_vlan_iface(dev_name))
+						is_iface_or_subiface_of(dev_name, ETH_INTF) && IPACM_Iface::ipacmcfg->is_added_vlan_iface(dev_name))
 					{
 						data_fid = (ipacm_event_data_fid *)malloc(sizeof(ipacm_event_data_fid));
 						if(data_fid == NULL)
@@ -3149,7 +3144,7 @@ int ipa_nl_send_getroute(ipa_ip_type ip_type, char * iface_name)
 				IPACM_NL_REPORT_ADDR( " ", nl_route_info_get_route.attr_info.gateway_addr);
 
 				if(nl_route_info_get_route.metainfo.rtm_table == RT_TABLE_COMPAT &&
-						strstr(dev_name, ETH_INTF) && IPACM_Iface::ipacmcfg->is_added_vlan_iface(dev_name))
+						is_iface_or_subiface_of(dev_name, ETH_INTF) && IPACM_Iface::ipacmcfg->is_added_vlan_iface(dev_name))
 				{
 					data_fid = (ipacm_event_data_fid *)malloc(sizeof(ipacm_event_data_fid));
 					if(data_fid == NULL)

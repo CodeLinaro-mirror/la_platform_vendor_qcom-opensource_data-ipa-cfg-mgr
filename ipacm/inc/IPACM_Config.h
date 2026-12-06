@@ -68,6 +68,14 @@ using std::string;
 using std::set;
 using std::map;
 
+/* true if name is phys or its VLAN child "<phys>.<id>" (strstr would match eth0 in mhi_eth0.6) */
+static inline bool is_iface_or_subiface_of(const char *name, const char *phys)
+{
+	size_t len = strlen(phys);
+
+	return strncmp(name, phys, len) == 0 && (name[len] == '\0' || name[len] == '.');
+}
+
 
 typedef struct
 {
@@ -195,6 +203,11 @@ struct qos_param_info {
 struct qos_delete_param_info {
 	uint32_t client_cnt;
 	qos_client_info qos_client_list[];
+};
+
+struct CfgChanges {
+	bool requiresFullConfigReload = false;
+	bool onlyWlanModeChanged = false;
 };
 
 /* iface */
@@ -348,6 +361,9 @@ public:
 
 	/* To return the instance */
 	static IPACM_Config* GetInstance();
+
+	void ipacm_reload_wlan_mode_config_inplace(const IPACM_conf_t& new_cfg);
+	void HandleCfgChangeFromFile();
 
 #ifdef FEATURE_IPACM_PER_CLIENT_STATS
 	/* list to capture mac addrs of clients for which stats are enabled */

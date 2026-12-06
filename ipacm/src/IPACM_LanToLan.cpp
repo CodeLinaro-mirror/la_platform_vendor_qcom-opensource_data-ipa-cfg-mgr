@@ -717,7 +717,7 @@ void IPACM_LanToLan::handle_vlan_id_add(ipacm_event_eth_bridge *data)
 	for(it = m_iface.begin(); it != m_iface.end(); it++)
 	{
 		/* iface name from ioctl is vlan iface name, look for phys iface */
-		if (strstr(data->iface_name, it->get_iface_pointer()->dev_name))
+		if (is_iface_or_subiface_of(data->iface_name, it->get_iface_pointer()->dev_name))
 		{
 			IPACM_LOG(IPACM_LOG_DEBUG,"iface %s physical iface %s is found\n",
 				data->iface_name,
@@ -760,7 +760,7 @@ void IPACM_LanToLan::handle_vlan_id_del(ipacm_event_eth_bridge *data)
 	for(it_to_del = m_iface.begin(); it_to_del != m_iface.end(); it_to_del++)
 	{
 		/* iface name from ioctl is vlan iface name, look for phys iface */
-		if(strstr(data->iface_name, it_to_del->get_iface_pointer()->dev_name))
+		if(is_iface_or_subiface_of(data->iface_name, it_to_del->get_iface_pointer()->dev_name))
 		{
 			IPACM_LOG(IPACM_LOG_DEBUG, "found physical iface %s for vlan iface %s\n", it_to_del->get_iface_pointer()->dev_name, data->iface_name);
 			if(!IPACM_Iface::ipacmcfg->iface_in_vlan_mode(it_to_del->get_iface_pointer()->dev_name))

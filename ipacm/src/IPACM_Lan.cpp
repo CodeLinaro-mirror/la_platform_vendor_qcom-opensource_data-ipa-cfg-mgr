@@ -1713,7 +1713,7 @@ void IPACM_Lan::event_callback(ipa_cm_event_id event, void *param)
 				IPACM_LOG(IPACM_LOG_ERR, "Received empty vlan iface down info\n");
 				return;
 			}
-			if(strstr(del_vlan_info->vlan_iface_name, dev_name))
+			if(is_iface_or_subiface_of(del_vlan_info->vlan_iface_name, dev_name))
 			{
 				int cnt;
 				int num_eth_client_tmp = num_eth_client;
@@ -14840,9 +14840,9 @@ int IPACM_Lan::eth_bridge_del_hdr_proc_ctx(uint32_t hdr_proc_ctx_hdl)
 /* check if the event is associated with vlan interface */
 bool IPACM_Lan::is_vlan_event(char *event_iface_name)
 {
-	string selfDevName(dev_name), eventInterfaceName(event_iface_name);
-	/* expect full match from head eth0.10 = eth0 but mhi_eth0.10 != eth0 */
-	if (eventInterfaceName.find(selfDevName) != 0) {
+	string eventInterfaceName(event_iface_name);
+	/* expect full match from head eth0.10 = eth0 but mhi_eth0.10 != eth0 (and eth01.10 != eth0) */
+	if (!is_iface_or_subiface_of(event_iface_name, dev_name)) {
 		IPACM_LOG(IPACM_LOG_DEBUG, "dev_name %s is not a substring of event_iface_name %s\n", dev_name, event_iface_name);
 		return false;
 	}
@@ -18252,9 +18252,19 @@ int IPACM_Lan::handle_mpdn_ul_xlat_filter_rule(ipacm_ext_prop * prop,
 					/* Starting Q6 rules after private subnet rules and rest maintains serial order
 					 * private subnet rule -> 512(pdn2)->513(2)->514(1)->512(pdn1)->513(1)->514(1)->515->516...
 					 */
-					if (prev == 0)
-						/* add the XLAT rule after the dynamic subnet/MTU rules */
-						pFilteringTable->add_after_hdl = private_fl_rule_hdl[j][num_wan_subnet_rules[j] - 1];
+					if (prev == 0) {
+						/* Prefer anchoring after an already-installed eth/VLAN uplink default
+						* rule so modem/XLAT UL rules never get evaluated ahead of it; fall
+						* back to the subnet/MTU chain tail if no eth uplink rule exists yet. */
+						pFilteringTable->add_after_hdl = 0;
+						for (i = 0; i < IPA_MAX_NUM_OFFLOAD_VLANS; i++)
+						{
+							if (vlan_sta_info[i].v4_flt_hdl != 0)
+								pFilteringTable->add_after_hdl = vlan_sta_info[i].v4_flt_hdl;
+						}
+						if (!pFilteringTable->add_after_hdl)
+							pFilteringTable->add_after_hdl = private_fl_rule_hdl[j][num_wan_subnet_rules[j] - 1];
+					}
 					else
 						pFilteringTable->add_after_hdl = xlat_ctx.ul_rule_id_hdl_map[j][prev - 1].flt_hdl;
 
@@ -18326,8 +18336,19 @@ int IPACM_Lan::handle_mpdn_ul_xlat_filter_rule(ipacm_ext_prop * prop,
 		if (pFilteringTable->num_rules != 0)
 		{
 			if (prev == 0)
-				/* add the XLAT rule after the dynamic subnet/MTU rules */
-				pFilteringTable->add_after_hdl = private_fl_rule_hdl[j][num_wan_subnet_rules[j] - 1];
+			{
+				/* Prefer anchoring after an already-installed eth/VLAN uplink default
+				* rule so modem/XLAT UL rules never get evaluated ahead of it; fall
+				* back to the subnet/MTU chain tail if no eth uplink rule exists yet. */
+				pFilteringTable->add_after_hdl = 0;
+				for (i = 0; i < IPA_MAX_NUM_OFFLOAD_VLANS; i++)
+				{
+					if (vlan_sta_info[i].v4_flt_hdl != 0)
+						pFilteringTable->add_after_hdl = vlan_sta_info[i].v4_flt_hdl;
+				}
+				if (!pFilteringTable->add_after_hdl)
+					pFilteringTable->add_after_hdl = private_fl_rule_hdl[j][num_wan_subnet_rules[j] - 1];
+			}
 			else
 				pFilteringTable->add_after_hdl = xlat_ctx.ul_rule_id_hdl_map[j][prev - 1].flt_hdl;
 

@@ -282,14 +282,20 @@ void* firewall_monitor(void *param)
 				}
 				else if (!strncmp(event->name, IPACM_CFG_FILE_NAME, event->len)) // IPACM_configuration change
 				{
+					IPACM_Config* cfg = IPACM_Config::GetInstance();
 					IPACM_LOG(IPACM_LOG_DEBUG, "File \"%s\" was 0x%x\n", event->name, event->mask);
-					IPACM_LOG(IPACM_LOG_DEBUG, "The interested file %s .\n", IPACM_CFG_FILE_NAME);
+					IPACM_LOG(IPACM_LOG_INFO, "Detected change to %s processing IPACM_Config via HandleCfgChangeFromFile\n", IPACM_CFG_FILE_NAME);
 
-					evt_data.event = IPA_CFG_CHANGE_EVENT;
-					evt_data.evt_data = NULL;
-
-					/* Insert IPA_FIREWALL_CHANGE_EVENT to command queue */
-					IPACM_EvtDispatcher::PostEvt(&evt_data);
+					if (!cfg) {
+						IPACM_LOG(IPACM_LOG_DEBUG, "Unable to get or it is first Config instance; posting IPA_CFG_CHANGE_EVENT \n");
+						evt_data.event = IPA_CFG_CHANGE_EVENT;
+						evt_data.evt_data = NULL;
+						IPACM_EvtDispatcher::PostEvt(&evt_data);
+					}
+					else {
+						IPACM_LOG(IPACM_LOG_DEBUG, "Detected change to %s processing IPACM_Config via HandleCfgChangeFromFile\n", IPACM_CFG_FILE_NAME);
+						cfg->HandleCfgChangeFromFile();
+					}
 				}
 			}
 			IPACM_LOG(IPACM_LOG_DEBUG, "Received monitoring event %s.\n", event->name);
@@ -663,7 +669,7 @@ void* ipa_driver_msg_notifier(void *param)
 			memcpy(&event_ecm, buffer + sizeof(struct ipa_msg_meta), sizeof(struct ipa_ecm_msg));
 			IPACM_LOG(IPACM_LOG_DEBUG, "Received ECM_DISCONNECT name: %s\n",event_ecm.name);
 			if(IPACM_Iface::ipacmcfg->eth_wan_iface_table_idx >= 0 &&
-				strstr(event_ecm.name, ETH_INTF))
+				is_iface_or_subiface_of(event_ecm.name, ETH_INTF))
 			{
 				data_fid2 = (ipacm_event_data_fid *)malloc(sizeof(ipacm_event_data_fid));
 				if(data_fid2 == NULL)
@@ -1366,11 +1372,13 @@ handle_ret:
 
 void ipa_is_ipacm_running(void) {
 
-	int fd;
+	int fd, len;
 	struct flock lock;
 	int retval;
+	char buf[32];
+	ssize_t w;
 
-	fd = open(IPACM_PID_FILE, O_RDWR | O_CREAT, 0600);
+	fd = open(IPACM_PID_FILE, O_RDWR | O_CREAT, 0644);
 	if ( fd <= 0 )
 	{
 		IPACM_LOG(IPACM_LOG_ERR, "Failed to open %s, error is %d - %s\n",
@@ -1385,6 +1393,10 @@ void ipa_is_ipacm_running(void) {
 	 */
 	memset(&lock, 0, sizeof(lock));
 	lock.l_type = F_WRLCK;
+	lock.l_whence = SEEK_SET;  /* lock the entire file */
+	lock.l_start  = 0;
+	lock.l_len    = 0;
+
 	retval = fcntl(fd, F_SETLK, &lock);
 
 	if (retval != 0)
@@ -1433,6 +1445,37 @@ void ipa_is_ipacm_running(void) {
 		}
 
 		IPACM_LOG(IPACM_LOG_ERR, "PID %d is IPACM main process\n", getpid());
+		if (ftruncate(fd, 0) == -1) {
+			IPACM_LOG(IPACM_LOG_ERR, "ftruncate(%s) failed: %d - %s\n", IPACM_PID_FILE, errno, strerror(errno));
+		}
+		else
+		{
+			if (lseek(fd, 0, SEEK_SET) == (off_t)-1)
+			{
+				IPACM_LOG(IPACM_LOG_ERR, "lseek(%s) failed: %d - %s\n", IPACM_PID_FILE, errno, strerror(errno));
+			}
+			else
+			{
+				len = snprintf(buf, sizeof(buf), "%ld\n", (long)getpid());
+				if (len < 0 || len >= (int)sizeof(buf))
+				{
+					IPACM_LOG(IPACM_LOG_ERR, "snprintf for PID failed while writing %s\n", IPACM_PID_FILE);
+				}
+				else
+				{
+					w = write(fd, buf, (size_t)len);
+					if (w != len)
+					{
+						IPACM_LOG(IPACM_LOG_ERR, "write(%s) failed: %d - %s\n", IPACM_PID_FILE, errno,
+								strerror(errno));
+					}
+					else
+					{
+						(void)fsync(fd);
+					}
+				}
+			}
+		}
 	}
 
 	return;

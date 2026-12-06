@@ -120,7 +120,6 @@ const char *ipacm_event_name[] = {
 #endif
 	__stringify(IPA_WAN_GW_ADDR_ADD_EVENT),                /* ipacm_event_data_addr */
 	__stringify(IPA_EXTERNAL_EVENT_MAX),
-	__stringify(IPA_WLAN_BRIDGE_UPDATE_EVENT),             /* ipacm_event_data_all */
 	__stringify(IPA_HANDLE_WAN_UP),                        /* ipacm_event_iface_up  */
 	__stringify(IPA_HANDLE_WAN_DOWN),                      /* ipacm_event_iface_up  */
 	__stringify(IPA_HANDLE_WAN_UP_V6),                     /* NULL */
@@ -180,6 +179,7 @@ const char *ipacm_event_name[] = {
 	__stringify(IPA_QOS_RULE_FLUSH_EVENT),                 /* ipacm_qos_rule_flush_event */
 	__stringify(IPA_DUMMY_VLAN_DOWN_EVENT),              /* ipacm_event_route_vlan */
 	__stringify(IPA_NOTIFY_VLAN_DOWN),                    /* ipacm_event_data_vlan */
+	__stringify(IPA_CFG_WLAN_MODE_CHANGE_EVENT),         /* NULL */
 	__stringify(IPACM_EVENT_MAX),
 };
 
@@ -274,6 +274,7 @@ IPACM_Config::IPACM_Config()
 	pthread_mutex_init(&nat_iface_lock, NULL);
 	pthread_mutex_init(&qos_param_list_lock, NULL);
 	pthread_mutex_init(&qos_param_list_lock, NULL);
+	pthread_mutex_init(&ip_collision_lock, NULL);
 	IPACM_LOG(IPACM_LOG_DEBUG, " create IPACM_Config constructor\n");
 	return;
 }
@@ -521,6 +522,132 @@ int IPACM_Config::ReadSwAllow(void)
 		free(cfg);
 		return IPACM_FAILURE;
 	}
+}
+
+static bool ipacm_load_new_cfg_into_temp(IPACM_conf_t& cfg)
+{
+	memset(&cfg, 0, sizeof(cfg));
+	char xml_path[IPA_MAX_FILE_LEN];
+	strlcpy(xml_path, IPACM_CONFIG_FILE, sizeof(xml_path));
+	IPACM_LOG(IPACM_LOG_INFO, "XML path: %s\n", xml_path);
+	return (IPACM_SUCCESS == ipacm_read_cfg_xml(xml_path, &cfg));
+}
+
+static bool ipacm_is_only_wlanmode_change_to_internet(const ipa_ifi_dev_name_t* current_cfg_tbl,
+	 int current_cfg_iface_cnt, const ipa_ifi_dev_name_t* new_cfg_iface_tbl,  int new_cfg_iface_cnt)
+{
+	bool res = false;
+	if(current_cfg_iface_cnt != new_cfg_iface_cnt){
+		return false;
+	}
+	IPACM_LOG(IPACM_LOG_DEBUG, "Current iface cnt : %d\n", current_cfg_iface_cnt);
+	for (int i = 0; i < current_cfg_iface_cnt; ++i)
+	{
+		if (strncmp(current_cfg_tbl[i].iface_name, new_cfg_iface_tbl[i].iface_name, sizeof(current_cfg_tbl[i].iface_name)) == 0)
+		{
+			IPACM_LOG(IPACM_LOG_DEBUG, "Checking for iface : %s\n", current_cfg_tbl[i].iface_name);
+
+			if ((current_cfg_tbl[i].if_cat != new_cfg_iface_tbl[i].if_cat) ||
+				(current_cfg_tbl[i].if_mode != new_cfg_iface_tbl[i].if_mode) ||
+				(current_cfg_tbl[i].virtualIface != new_cfg_iface_tbl[i].virtualIface) ||
+				(current_cfg_tbl[i].virtualIface &&
+					strncmp(current_cfg_tbl[i].physDevName, new_cfg_iface_tbl[i].physDevName,
+					sizeof(current_cfg_tbl[i].physDevName)) != 0))
+			{
+				return false;
+			}
+
+			if (current_cfg_tbl[i].wlan_mode != new_cfg_iface_tbl[i].wlan_mode)
+			{
+				if(new_cfg_iface_tbl[i].wlan_mode == INTERNET)
+				{
+					res = true;
+				}
+				else
+				{
+					return false;
+				}
+			}
+		}
+		else
+		{
+			return false;
+		}
+	}
+	return res;
+}
+
+static CfgChanges ipacm_compute_changes_in_new_cfg(const IPACM_conf_t& new_cfg, IPACM_Config* current_cfg)
+{
+	CfgChanges ch;
+	const int configured_iface_count = current_cfg->ipa_num_ipa_interfaces - 1;
+
+	IPACM_LOG(IPACM_LOG_DEBUG, "checking ig only Wlan mode is changed:\n");
+	if (ipacm_is_only_wlanmode_change_to_internet(current_cfg->iface_table, configured_iface_count,
+		new_cfg.iface_config.iface_entries, new_cfg.iface_config.num_iface_entries))
+	{
+		ch.onlyWlanModeChanged = true;
+	}
+	else
+	{
+		ch.requiresFullConfigReload = true;
+	}
+	return ch;
+}
+
+void IPACM_Config::ipacm_reload_wlan_mode_config_inplace(const IPACM_conf_t& new_cfg)
+{
+	for(int i =0; i< ipa_num_ipa_interfaces; ++i)
+	{
+		if (strncmp(iface_table[i].iface_name, new_cfg.iface_config.iface_entries[i].iface_name, sizeof(iface_table[i].iface_name)) == 0)
+		{
+			if (iface_table[i].wlan_mode != new_cfg.iface_config.iface_entries[i].wlan_mode)
+			{
+				if(new_cfg.iface_config.iface_entries[i].wlan_mode == INTERNET)
+				{
+					iface_table[i].wlan_mode = INTERNET;
+					IPACM_LOG(IPACM_LOG_INFO, "Wlan mode changed to INTERNET for iface : %s\n", iface_table[i].iface_name);
+				}
+			}
+		}
+	}
+	return;
+}
+
+void IPACM_Config::HandleCfgChangeFromFile()
+{
+	IPACM_conf_t new_cfg{};
+	if (!ipacm_load_new_cfg_into_temp(new_cfg))
+	{
+		IPACM_LOG(IPACM_LOG_ERR, "Config parse failed; posting full reload for safety\n");
+		ipacm_cmd_q_data evt{}; evt.event = IPA_CFG_CHANGE_EVENT;
+		IPACM_EvtDispatcher::PostEvt(&evt);
+		return;
+	}
+
+	CfgChanges ch = ipacm_compute_changes_in_new_cfg(new_cfg, this);
+
+	if(ch.onlyWlanModeChanged && !ch.requiresFullConfigReload){
+		ipacm_reload_wlan_mode_config_inplace(new_cfg);
+		ipacm_cmd_q_data evt{};
+		evt.event = IPA_CFG_WLAN_MODE_CHANGE_EVENT;
+		evt.evt_data = NULL;
+		IPACM_LOG(IPACM_LOG_INFO, "Posting IPA_CFG_WLAN_MODE_CHANGE_EVENT as only wlan mode config is changed)\n");
+		IPACM_EvtDispatcher::PostEvt(&evt);
+		return;
+	}
+
+	if (ch.requiresFullConfigReload)
+	{
+		ipacm_cmd_q_data evt{};
+		evt.event = IPA_CFG_CHANGE_EVENT;
+		evt.evt_data = NULL;
+		IPACM_LOG(IPACM_LOG_INFO, "Posting IPA_CFG_CHANGE_EVENT (topological or structural config changed)\n");
+		IPACM_EvtDispatcher::PostEvt(&evt);
+		return;
+	}
+
+	IPACM_LOG(IPACM_LOG_INFO, "No effective semantic change; nothing to do.\n");
 }
 
 int IPACM_Config::Init(void)
@@ -1990,7 +2117,7 @@ void IPACM_Config::restore_vlan_nat_ifaces(const char *phys_iface_name)
 
 	for(it_vlan = m_vlan_iface.begin(); it_vlan != m_vlan_iface.end(); it_vlan++)
 	{
-		if(strstr(it_vlan->vlan_iface_name, phys_iface_name))
+		if(is_iface_or_subiface_of(it_vlan->vlan_iface_name, phys_iface_name))
 		{
 			AddNatIfaces(it_vlan->vlan_iface_name);
 			IPACM_LOG(IPACM_LOG_DEBUG, "restored VLAN iface %s to nat ifaces.\n", it_vlan->vlan_iface_name);
@@ -2449,7 +2576,7 @@ void IPACM_Config::post_eth_bridge_add_vlan_id_event(const char *iface_name)
 
     for(it_vlan = m_vlan_iface.begin(); it_vlan != m_vlan_iface.end(); it_vlan++)
     {
-        if (strstr(it_vlan->vlan_iface_name, iface_name))
+        if (is_iface_or_subiface_of(it_vlan->vlan_iface_name, iface_name))
         {
             evt_data_eth_bridge = (ipacm_event_eth_bridge*)malloc(sizeof(*evt_data_eth_bridge));
             if(evt_data_eth_bridge == NULL)
@@ -2770,9 +2897,10 @@ int IPACM_Config::get_iface_vlan_ids(char *phys_iface_name, uint16_t *Ids)
 		return false;
 	}
 
+	/* entries are "<phys>.<id>", or the bare name for a non-VLAN iface (dummy mapping) */
 	for(it_vlan = m_vlan_iface.begin(); it_vlan != m_vlan_iface.end() && cnt < IPA_MAX_NUM_OFFLOAD_VLANS; it_vlan++)
 	{
-		if(strstr(it_vlan->vlan_iface_name, phys_iface_name))
+		if(is_iface_or_subiface_of(it_vlan->vlan_iface_name, phys_iface_name))
 		{
 			IPACM_LOG(IPACM_LOG_DEBUG, "Found vlan iface in vlan list: %s\n", it_vlan->vlan_iface_name);
 			Ids[cnt] = it_vlan->vlan_id;
@@ -2783,7 +2911,7 @@ int IPACM_Config::get_iface_vlan_ids(char *phys_iface_name, uint16_t *Ids)
 #ifdef IPA_L2TP_TUNNEL_UDP
 	for(it_mapping = m_l2tp_vlan_mapping.begin(); it_mapping != m_l2tp_vlan_mapping.end(); it_mapping++)
 	{
-		if(strstr(it_mapping->vlan_iface_name, phys_iface_name))
+		if(is_iface_or_subiface_of(it_mapping->vlan_iface_name, phys_iface_name))
 		{
 			IPACM_LOG(IPACM_LOG_DEBUG, "Found l2tp dummy vlan id: %d\n", it_mapping->l2tp_bridge_vlan_id);
 			Ids[cnt] = it_mapping->l2tp_bridge_vlan_id;
@@ -3536,8 +3664,7 @@ void IPACM_Config::add_dummy_vlan_mapping(char *bridge_iface, char* client_iface
 		IPACM_Iface::ipacmcfg->get_vlan_id(client_iface, &vlan_id);
 #endif
 
-		if(strncmp(bridge_iface, BRIDGE_0,
-				strlen(bridge_iface)) == 0)
+		if(strncmp(bridge_iface, BRIDGE_0, IF_NAME_LEN) == 0)
 		{
 			/* If existing vlan is found but the bridge iface
 			 * is now which is brigde 0 then
@@ -3560,8 +3687,7 @@ void IPACM_Config::add_dummy_vlan_mapping(char *bridge_iface, char* client_iface
 
 	if(!ent_exist)
 	{
-		if(strncmp(bridge_iface, BRIDGE_0,
-					strlen(bridge_iface)) == 0)
+		if(strncmp(bridge_iface, BRIDGE_0, IF_NAME_LEN) == 0)
 		{
 			IPACM_LOG(IPACM_LOG_DEBUG, "Neigh recevied for bridge0 client...Ignoring!\n");
 		}
@@ -3591,8 +3717,7 @@ void IPACM_Config::del_dummy_vlan_mapping(char *bridge_iface, char* client_iface
 
 	if(IPACM_Iface::ipacmcfg->is_added_vlan_iface(client_iface))
 	{
-		if(strncmp(bridge_iface, BRIDGE_0,
-				strlen(bridge_iface)) != 0)
+		if(strncmp(bridge_iface, BRIDGE_0, IF_NAME_LEN) != 0)
 		{
 			IPACM_LOG(IPACM_LOG_DEBUG, "Found dummy mapping for : %s with vid : %d. Deleting from vlan list\n", client_iface, DUMMY_VLAN_ID_BASE + if_index);
 			memset(&vlan_info, 0, sizeof(vlan_info));

@@ -190,6 +190,30 @@ extern "C"
 #define BRIDGE_0 "bridge0"
 
 #define IPA_MAX_NUM_PROPS 5
+
+/* IPv6 multicast MAC prefix: 33:33:xx:xx:xx:xx */
+#define IPV6_MCAST_MAC_BYTE0  0x33
+#define IPV6_MCAST_MAC_BYTE1  0x33
+/* IPv4 multicast MAC prefix: 01:00:5e:xx:xx:xx */
+#define IPV4_MCAST_MAC_BYTE0  0x01
+#define IPV4_MCAST_MAC_BYTE1  0x00
+#define IPV4_MCAST_MAC_BYTE2  0x5e
+
+#define IS_IPV6_MCAST_MAC(mac) \
+	((mac)[0] == IPV6_MCAST_MAC_BYTE0 && (mac)[1] == IPV6_MCAST_MAC_BYTE1)
+#define IS_IPV4_MCAST_MAC(mac) \
+	((mac)[0] == IPV4_MCAST_MAC_BYTE0 && (mac)[1] == IPV4_MCAST_MAC_BYTE1 && \
+	 (mac)[2] == IPV4_MCAST_MAC_BYTE2)
+#ifdef FEATURE_IPA_ANDROID
+/* skip multicast addresses (ff00::/8), e.g. NDP/NS solicited-node neighbors */
+#define IS_IPV6_MCAST_ADDR(addr) 											 \
+        ( AF_INET6 == (addr).ss_family && ((unsigned char)(addr).__data[0]) == 0xFF )
+#else
+/* skip multicast addresses (ff00::/8), e.g. NDP/NS solicited-node neighbors */
+#define IS_IPV6_MCAST_ADDR(addr) 											 \
+        ( AF_INET6 == (addr).ss_family && ((unsigned char)(addr).__ss_padding[0]) == 0xFF )
+#endif
+
 /* Max number of immediate peer ULA address cache */
 #define IPA_MAX_NUM_PEER_ULA 32
 #if defined(FEATURE_L2TP)
@@ -254,7 +278,6 @@ typedef enum
 	IPA_WAN_GW_ADDR_ADD_EVENT,                /* ipacm_event_data_addr */
 	IPA_EXTERNAL_EVENT_MAX,
 
-	IPA_WLAN_BRIDGE_UPDATE_EVENT,             /* ipacm_event_data_all */
 	IPA_HANDLE_WAN_UP,                        /* ipacm_event_iface_up  */
 	IPA_HANDLE_WAN_DOWN,                      /* ipacm_event_iface_up  */
 	IPA_HANDLE_WAN_UP_V6,                     /* ipacm_event_iface_up */
@@ -314,6 +337,7 @@ typedef enum
 	IPA_QOS_RULE_FLUSH_EVENT,                 /* ipacm_qos_rule_flush_event */
 	IPA_DUMMY_VLAN_DOWN_EVENT,               /* ipacm_event_route_vlan */
 	IPA_NOTIFY_VLAN_DOWN,                     /* vlan_iface_info */
+	IPA_CFG_WLAN_MODE_CHANGE_EVENT,           /* NULL */
 	IPACM_EVENT_MAX
 } ipa_cm_event_id;
 
